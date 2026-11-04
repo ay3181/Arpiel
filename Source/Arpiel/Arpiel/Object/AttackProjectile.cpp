@@ -1,0 +1,153 @@
+#include "AttackProjectile.h"
+
+#include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "GameFramework/ProjectileMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
+
+AAttackProjectile::AAttackProjectile()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	Collision = CreateDefaultSubobject<USphereComponent>(TEXT("Collision"));
+	SetRootComponent(Collision);
+
+	Collision->InitSphereRadius(14.0f);
+	Collision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Collision->SetCollisionObjectType(ECC_WorldDynamic);
+	Collision->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Collision->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	Collision->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+	Collision->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+	Collision->SetGenerateOverlapEvents(true);
+
+	Collision->OnComponentHit.AddDynamic(this, &AAttackProjectile::HandleCollisionHit);
+	Collision->OnComponentBeginOverlap.AddDynamic(this, &AAttackProjectile::HandleCollisionOverlap);
+
+	// Art-only component: collision must remain disabled here.
+	ProjectileMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ProjectileMesh"));
+	ProjectileMesh->SetupAttachment(Collision);
+	ProjectileMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ProjectileMesh->SetGenerateOverlapEvents(false);
+	ProjectileMesh->SetReceivesDecals(false);
+
+	ProjectileMovement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
+	ProjectileMovement->UpdatedComponent = Collision;
+	ProjectileMovement->InitialSpeed = Speed;
+	ProjectileMovement->MaxSpeed = Speed;
+	ProjectileMovement->ProjectileGravityScale = 0.0f;
+	ProjectileMovement->bRotationFollowsVelocity = true;
+	ProjectileMovement->bShouldBounce = false;
+	// The projectile must not move in its actor-forward direction before the
+	// caller has supplied the cursor direction through LaunchInDirection.
+	ProjectileMovement->SetAutoActivate(false);
+
+	InitialLifeSpan = ProjectileLifeSpan;
+}
+
+void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float InDamage)
+{
+	const FVector Direction = WorldDirection.GetSafeNormal();
+
+	if (Direction.IsNearlyZero())
+	{
+		Destroy();
+		return;
+	}
+
+	Damage = InDamage;
+	bHasLaunched = true;
+
+	// Keep tunable Blueprint values authoritative if this function is called
+	// after the native constructor has run.
+	SetLifeSpan(ProjectileLifeSpan);
+	ProjectileMovement->InitialSpeed = Speed;
+	ProjectileMovement->MaxSpeed = Speed;
+
+	SetActorRotation(Direction.Rotation());
+
+	ProjectileMovement->Velocity = Direction * Speed;
+	ProjectileMovement->UpdateComponentVelocity();
+	ProjectileMovement->Activate(true);
+}
+
+void AAttackProjectile::HandleCollisionHit(
+	UPrimitiveComponent* HitComponent,
+	AActor* OtherActor,
+	UPrimitiveComponent* OtherComponent,
+	FVector NormalImpulse,
+	const FHitResult& Hit)
+{
+	if (ShouldIgnoreActor(OtherActor))
+	{
+		return;
+	}
+
+	const FVector ImpactLocation = Hit.ImpactPoint.IsNearlyZero()
+		? GetActorLocation()
+		: FVector(Hit.ImpactPoint.X, Hit.ImpactPoint.Y, Hit.ImpactPoint.Z);
+
+	const FVector ImpactNormal = Hit.ImpactNormal.IsNearlyZero()
+		? -GetVelocity().GetSafeNormal()
+		: FVector(Hit.ImpactNormal.X, Hit.ImpactNormal.Y, Hit.ImpactNormal.Z);
+
+	HandleImpact(OtherActor, ImpactLocation, ImpactNormal);
+}
+
+void AAttackProjectile::HandleCollisionOverlap(
+	UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor,
+	UPrimitiveComponent* OtherComponent,
+	int32 OtherBodyIndex,
+	bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+	if (ShouldIgnoreActor(OtherActor))
+	{
+		return;
+	}
+
+	const FVector ImpactLocation = bFromSweep
+		? FVector(SweepResult.ImpactPoint.X, SweepResult.ImpactPoint.Y, SweepResult.ImpactPoint.Z)
+		: GetActorLocation();
+
+	const FVector ImpactNormal = bFromSweep
+		? FVector(SweepResult.ImpactNormal.X, SweepResult.ImpactNormal.Y, SweepResult.ImpactNormal.Z)
+		: -GetVelocity().GetSafeNormal();
+
+	HandleImpact(OtherActor, ImpactLocation, ImpactNormal);
+}
+
+void AAttackProjectile::HandleImpact(
+	AActor* HitActor,
+	const FVector& ImpactLocation,
+	const FVector& ImpactNormal)
+{
+	if (!bHasLaunched || bHasImpacted)
+	{
+		return;
+	}
+
+	bHasImpacted = true;
+
+	if (HitActor && Damage > 0.0f)
+	{
+		UGameplayStatics::ApplyDamage(
+			HitActor,
+			Damage,
+			GetInstigatorController(),
+			this,
+			DamageTypeClass);
+	}
+
+	OnProjectileImpact(HitActor, ImpactLocation, ImpactNormal);
+	Destroy();
+}
+
+bool AAttackProjectile::ShouldIgnoreActor(const AActor* OtherActor) const
+{
+	return !OtherActor
+		|| OtherActor == this
+		|| OtherActor == GetOwner()
+		|| OtherActor == GetInstigator();
+}

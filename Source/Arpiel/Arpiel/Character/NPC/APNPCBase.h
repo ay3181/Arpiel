@@ -1,0 +1,73 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "APNPCBase.generated.h"
+
+/** Shared base for non-hostile characters; Blueprint children supply UI and quest logic. */
+UCLASS()
+class ARPIEL_API APNPCBase : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	APNPCBase();
+
+	/** Attempts to start a conversation with this NPC. Returns true on success. */
+	UFUNCTION(BlueprintCallable, Category = "NPC|Interaction")
+	bool Interact(APawn* Player);
+
+	/** Ends the active conversation. Only the player who started it may end it. */
+	UFUNCTION(BlueprintCallable, Category = "NPC|Interaction")
+	void EndInteraction(APawn* Player);
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Interaction")
+	bool CanInteract(const APawn* Player) const;
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Interaction")
+	bool IsInConversation() const { return InteractingPlayer != nullptr; }
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Interaction")
+	APawn* GetInteractingPlayer() const { return InteractingPlayer; }
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FText GetInteractionPrompt() const;
+
+	/** Fired by Interact after validation; implement this to open the dialogue UI. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "NPC|Dialogue")
+	void OnConversationStarted(APawn* Player);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "NPC|Dialogue")
+	void OnConversationEnded(APawn* Player);
+
+protected:
+	/** Player-facing NPC name, used by dialogue UI. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Identity")
+	FText DisplayName;
+
+	/** Dialogue-table/asset key consumed by the project's dialogue UI. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
+	FName DialogueId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Interaction")
+	FText InteractionPrompt = NSLOCTEXT("NPC", "TalkPrompt", "Talk");
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Interaction")
+	bool bInteractionEnabled = true;
+
+	/** Maximum 2D distance at which a player can start a conversation. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Interaction", meta = (ClampMin = "0.0"))
+	float InteractionRange = 250.0f;
+
+	/** Rotate toward the player when a conversation starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Interaction")
+	bool bFaceInteractingPlayer = true;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "NPC|Interaction")
+	TObjectPtr<APawn> InteractingPlayer;
+
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	void FacePlayer(const APawn* Player);
+};

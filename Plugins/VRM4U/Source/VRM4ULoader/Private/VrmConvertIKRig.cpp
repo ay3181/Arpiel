@@ -518,6 +518,10 @@ public:
 #else
 
 #if VRM4U_USE_EDITOR_RIG
+		// UE 5.8's operation-controller API does not yet provide a direct
+		// equivalent for this importer setup. Keep the legacy calls scoped here
+		// until the importer is migrated to operation-based retarget settings.
+		PRAGMA_DISABLE_DEPRECATION_WARNINGS
 		UIKRetargeterController* c = UIKRetargeterController::GetController(Retargeter);
 		return c->CreateRetargetPose(NewPoseName, SourceOrTarget);
 #else
@@ -624,6 +628,7 @@ public:
 				c->SetRetargetChainSettings(*s, cs);
 			}
 		}
+		PRAGMA_ENABLE_DEPRECATION_WARNINGS
 		/*
 		{
 			TArray<FString> table = {

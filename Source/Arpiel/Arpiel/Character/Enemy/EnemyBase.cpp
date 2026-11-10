@@ -3,6 +3,8 @@
 #include "AIController.h"
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Gameplay/APSkillDamageType.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -80,6 +82,17 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 	{
 		// Stop right away instead of waiting for the next AI decision.
 		StopAIMovement();
+
+		// A state boolean that is already true cannot re-enter an Animation Blueprint
+		// state. Restart the montage explicitly so every hit begins at frame zero.
+		if (HitReactionMontage)
+		{
+			if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
+			{
+				AnimInstance->Montage_Stop(0.0f, HitReactionMontage);
+				AnimInstance->Montage_Play(HitReactionMontage, 1.0f, EMontagePlayReturnType::MontageLength, 0.0f, false);
+			}
+		}
 	}
 
 	if (CurrentHealth <= 0.0f)

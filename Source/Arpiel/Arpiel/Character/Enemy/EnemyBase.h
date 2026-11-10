@@ -4,6 +4,8 @@
 #include "GameFramework/Character.h"
 #include "EnemyBase.generated.h"
 
+class UAnimMontage;
+
 /**
  * NavMesh-driven enemy foundation. Uses CharacterMovement for grounded or
  * flying enemies; a Blueprint child supplies its mesh, animation, effects,
@@ -96,6 +98,10 @@ protected:
 	/** Time the hit-reaction state stays active after taking damage. Movement is paused meanwhile. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Combat", meta = (ClampMin = "0.0"))
 	float HitReactionDuration = 0.2f;
+
+	/** Played from the beginning on every non-lethal hit. The montage must use a slot that the Animation Blueprint evaluates. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Enemy|Combat|Animation")
+	TObjectPtr<UAnimMontage> HitReactionMontage;
 
 	/** Time the skill-casting state stays active after a skill begins. Movement is paused meanwhile. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Combat", meta = (ClampMin = "0.0"))

@@ -87,7 +87,7 @@ public:
 		{
 			if (GIsEditor)
 			{
-				FCoreDelegates::OnPostEngineInit.AddRaw(this, &FVRM4UImporterModule::OnPostEngineInit);
+				FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &FVRM4UImporterModule::OnPostEngineInit);
 			}
 		}
 	}

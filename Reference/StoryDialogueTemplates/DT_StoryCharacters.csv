@@ -1,0 +1,3 @@
+Name,DisplayName,DefaultSide,BodyTexture,DefaultExpressionId,FaceNormal,FaceHappy,FaceThink,FaceAngry,FaceSad
+Player,"아리",Right,,Normal,,,,,
+NPC_Luna,"루나",Left,,Normal,,,,,

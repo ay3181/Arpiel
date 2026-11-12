@@ -60,7 +60,9 @@ void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float I
 
 	// Keep tunable Blueprint values authoritative if this function is called
 	// after the native constructor has run.
-	SetLifeSpan(ProjectileLifeSpan);
+	// A zero lifespan disables AActor's automatic destruction, so always retain
+	// a small positive limit even if an older Blueprint stored an invalid value.
+	SetLifeSpan(FMath::Max(0.1f, ProjectileLifeSpan));
 	ProjectileMovement->InitialSpeed = Speed;
 	ProjectileMovement->MaxSpeed = Speed;
 

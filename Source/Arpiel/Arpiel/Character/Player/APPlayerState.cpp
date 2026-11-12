@@ -1,8 +1,15 @@
 #include "Arpiel/Character/Player/APPlayerState.h"
 
 #include "AbilitySystemComponent.h"
+#include "Arpiel/Core/APGameInstance.h"
 #include "Arpiel/Core/APGameState.h"
 #include "Arpiel/Gameplay/APAttributeSet.h"
+#include "Arpiel/Item/APEquipmentComponent.h"
+#include "Arpiel/Item/APInventoryComponent.h"
+#include "Engine/DataTable.h"
+#include "Engine/World.h"
+#include "GameFramework/Controller.h"
+#include "Kismet/GameplayStatics.h"
 
 AAPPlayerState::AAPPlayerState()
 {
@@ -11,21 +18,51 @@ AAPPlayerState::AAPPlayerState()
 	AbilitySystemComponent->SetIsReplicated(true);
 	AbilitySystemComponent->SetReplicationMode(EGameplayEffectReplicationMode::Mixed);
 	Attributes = CreateDefaultSubobject<UAPAttributeSet>(TEXT("Attributes"));
+	Inventory = CreateDefaultSubobject<UAPInventoryComponent>(TEXT("Inventory"));
+	Equipment = CreateDefaultSubobject<UAPEquipmentComponent>(TEXT("Equipment"));
+
 }
 void AAPPlayerState::BeginPlay() { Super::BeginPlay(); InitializeAbilitySystem(GetPawn()); }
-void AAPPlayerState::Tick(float DeltaTime) { Super::Tick(DeltaTime); UpdateCombatState(); UpdateTownRegeneration(DeltaTime); }
+void AAPPlayerState::Tick(float DeltaTime) { Super::Tick(DeltaTime); UpdateCombatState(); UpdateTownRegeneration(DeltaTime); UpdateManaRegeneration(DeltaTime); }
 UAbilitySystemComponent* AAPPlayerState::GetAbilitySystemComponent() const { return AbilitySystemComponent; }
 void AAPPlayerState::InitializeAbilitySystem(AActor* AvatarActor)
 {
 	if (!AbilitySystemComponent) return;
 	AbilitySystemComponent->InitAbilityActorInfo(this, AvatarActor ? AvatarActor : this);
 	BindAttributeDelegates(); GrantDefaultAbilities();
+	if (HasAuthority() && !bHasRestoredRuntimeState) { ApplyLevelStats(!bLevelStatsInitialized); bLevelStatsInitialized = true; }
+	// A non-seamless map load recreates PlayerState. Restore only after default
+	// level stats have initialized the new AbilitySystemComponent.
+	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>(); GameInstance && GameInstance->HasPendingPlayerState())
+	{
+		GameInstance->RestorePlayerStateIfPending(this);
+		bHasRestoredRuntimeState = true;
+	}
 	OnHealthChanged(GetHealth(), GetMaxHealth()); OnManaChanged(GetMana(), GetMaxMana());
 	OnExperienceChanged(FMath::RoundToInt(Attributes->GetExperience()), FMath::RoundToInt(Attributes->GetExperienceToNextLevel()));
 }
 void AAPPlayerState::EnterCombat(AActor* Source) { if (Source) CombatSources.Add(Source); UpdateCombatState(); }
 void AAPPlayerState::ExitCombat(AActor* Source) { if (Source) CombatSources.Remove(Source); UpdateCombatState(); }
-float AAPPlayerState::ReceiveDamage(float RawDamage) { return ApplyDamageWithDefense(RawDamage); }
+float AAPPlayerState::ReceiveDamage(float RawDamage, int32 AttackerLevel)
+{
+	// Higher-level attackers (hard content) hit harder: same multiplier as the player's penalty, inverted.
+	const float GapMultiplier = AttackerLevel > 0 ? 1.0f / UAPProgressionLibrary::GetLevelGapDamageMultiplier(GetCharacterLevel(), AttackerLevel) : 1.0f;
+	return ApplyDamageWithDefense(RawDamage * GapMultiplier);
+}
+void AAPPlayerState::SetPersistentProgress(int32 InGold, int32 InUnspentStatPoints, int32 InSkillPoints)
+{
+	Gold = FMath::Max(0, InGold);
+	UnspentStatPoints = FMath::Max(0, InUnspentStatPoints);
+	SkillPoints = FMath::Max(0, InSkillPoints);
+}
+int32 AAPPlayerState::GetMaxLevel() const { return GetDefault<UAPProgressionSettings>()->PlayerMaxLevel; }
+int32 AAPPlayerState::GetCharacterLevel() const { return Attributes ? FMath::Max(1, FMath::RoundToInt(Attributes->GetLevel())) : 1; }
+float AAPPlayerState::GetCombatPower() const
+{
+	if (!Attributes) return 0.0f;
+	const float Attack = FMath::Max(Attributes->GetPhysicalAttack(), Attributes->GetMagicAttack());
+	return UAPProgressionLibrary::CalculateCombatPower(Attack, Attributes->GetMaxHealth(), Attributes->GetDefense(), Attributes->GetCriticalChance(), Attributes->GetCriticalDamage());
+}
 void AAPPlayerState::RestoreHealth(float Amount) { if (Amount > 0.0f && !IsDead()) AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetHealthAttribute(), EGameplayModOp::Additive, Amount); }
 bool AAPPlayerState::SpendMana(float Amount)
 {
@@ -36,8 +73,10 @@ void AAPPlayerState::RestoreMana(float Amount) { if (Amount > 0.0f && !IsDead())
 void AAPPlayerState::GainExperience(int32 Amount)
 {
 	if (Amount <= 0 || IsDead()) return;
+	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) return;
 	float NewExperience = Attributes->GetExperience() + Amount;
-	while (NewExperience >= Attributes->GetExperienceToNextLevel()) { NewExperience -= Attributes->GetExperienceToNextLevel(); LevelUp(); }
+	while (FMath::RoundToInt(Attributes->GetLevel()) < GetMaxLevel() && NewExperience >= Attributes->GetExperienceToNextLevel()) { NewExperience -= Attributes->GetExperienceToNextLevel(); LevelUp(); }
+	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) NewExperience = 0.0f;
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetExperienceAttribute(), NewExperience);
 }
 bool AAPPlayerState::IsDead() const { return Attributes && Attributes->GetHealth() <= 0.0f; }
@@ -45,19 +84,51 @@ float AAPPlayerState::GetHealth() const { return Attributes ? Attributes->GetHea
 float AAPPlayerState::GetMaxHealth() const { return Attributes ? Attributes->GetMaxHealth() : 0.0f; }
 float AAPPlayerState::GetMana() const { return Attributes ? Attributes->GetMana() : 0.0f; }
 float AAPPlayerState::GetMaxMana() const { return Attributes ? Attributes->GetMaxMana() : 0.0f; }
+float AAPPlayerState::GetExperience() const { return Attributes ? Attributes->GetExperience() : 0.0f; }
+float AAPPlayerState::GetExperienceToNextLevel() const { return Attributes ? Attributes->GetExperienceToNextLevel() : 0.0f; }
 float AAPPlayerState::ApplyDamageWithDefense(float RawDamage)
 {
 	if (RawDamage <= 0.0f || IsDead()) return 0.0f;
-	const float FinalDamage = RawDamage * (100.0f / (100.0f + FMath::Max(0.0f, Attributes->GetDefense())));
+	// ZZZ-style: the defense constant grows with level, so ~600 DEF at Lv60 cuts damage ~43% (not ~86%).
+	const float LevelFactor = GetDefenseLevelFactor(FMath::RoundToInt(Attributes->GetLevel()));
+	const float FinalDamage = RawDamage * (LevelFactor / (LevelFactor + FMath::Max(0.0f, Attributes->GetDefense())));
 	AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetHealthAttribute(), EGameplayModOp::Additive, -FinalDamage); return FinalDamage;
 }
 void AAPPlayerState::LevelUp()
 {
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetLevelAttribute(), Attributes->GetLevel() + 1.0f);
-	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetExperienceToNextLevelAttribute(), FMath::Max(1.0f, FMath::RoundToFloat(Attributes->GetExperienceToNextLevel() * 1.2f)));
-	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetHealthAttribute(), Attributes->GetMaxHealth());
+	ApplyLevelStats(true); // also sets ExperienceToNextLevel from the project EXP curve
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), Attributes->GetMaxMana());
 	OnLevelUp(FMath::RoundToInt(Attributes->GetLevel()));
+}
+float AAPPlayerState::GetDefenseLevelFactor(int32 InLevel) const
+{
+	return UAPProgressionLibrary::GetDefenseLevelFactor(FMath::Clamp(InLevel, 1, GetMaxLevel()));
+}
+void AAPPlayerState::ApplyLevelStats(bool bRefillHealth)
+{
+	if (!AbilitySystemComponent || !Attributes) return;
+	const int32 CurrentLevel = FMath::Clamp(FMath::RoundToInt(Attributes->GetLevel()), 1, GetMaxLevel());
+	float BaseAttack = 0.0f, BaseMaxHealth = 0.0f, BaseDefense = 0.0f, BaseMaxMana = 0.0f;
+	UAPProgressionLibrary::GetPlayerBaseStats(CurrentLevel, BaseAttack, BaseMaxHealth, BaseDefense, BaseMaxMana);
+	const float OldMaxHealth = FMath::Max(1.0f, Attributes->GetMaxHealth());
+	const float HealthRatio = FMath::Clamp(Attributes->GetHealth() / OldMaxHealth, 0.0f, 1.0f);
+	const float ManaRatio = FMath::Clamp(Attributes->GetMana() / FMath::Max(1.0f, Attributes->GetMaxMana()), 0.0f, 1.0f);
+	const float NewMaxMana = FMath::Max(1.0f, BaseMaxMana);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMaxManaAttribute(), NewMaxMana);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaRegenerationAttribute(), NewMaxMana * ManaRegenPercentPerSecond);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), bRefillHealth ? Attributes->GetMaxMana() : Attributes->GetMaxMana() * ManaRatio);
+
+	const float NewMaxHealth = FMath::Max(1.0f, BaseMaxHealth);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMaxHealthAttribute(), NewMaxHealth);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetPhysicalAttackAttribute(), BaseAttack);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMagicAttackAttribute(), BaseAttack);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetDefenseAttribute(), BaseDefense);
+	// MaxHealth first so the Health clamp in PreAttributeChange uses the new maximum.
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetHealthAttribute(), bRefillHealth ? Attributes->GetMaxHealth() : Attributes->GetMaxHealth() * HealthRatio);
+	// EXP needed for the next level (at the cap this keeps the last value; GainExperience stops adding EXP).
+	const int32 ExperienceLevel = FMath::Min(CurrentLevel, FMath::Max(1, GetMaxLevel() - 1));
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetExperienceToNextLevelAttribute(), static_cast<float>(UAPProgressionLibrary::GetRequiredExperience(ExperienceLevel)));
 }
 void AAPPlayerState::UpdateTownRegeneration(float DeltaTime)
 {
@@ -65,6 +136,86 @@ void AAPPlayerState::UpdateTownRegeneration(float DeltaTime)
 	if (!State || State->IsInDungeon() || IsDead() || (GetHealth() >= GetMaxHealth() && GetMana() >= GetMaxMana())) { TownRegenerationElapsed = 0.0f; return; }
 	TownRegenerationElapsed += DeltaTime;
 	while (TownRegenerationElapsed >= 1.0f) { TownRegenerationElapsed -= 1.0f; RestoreHealth(GetMaxHealth() * TownRegenerationPercentPerSecond); RestoreMana(GetMaxMana() * TownRegenerationPercentPerSecond); }
+}
+void AAPPlayerState::UpdateManaRegeneration(float DeltaTime)
+{
+	// Town has its own (faster) regeneration; this covers dungeons/combat.
+	const AAPGameState* State = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	if (!HasAuthority() || !State || !State->IsInDungeon() || IsDead() || GetMana() >= GetMaxMana()) { ManaRegenerationElapsed = 0.0f; return; }
+	ManaRegenerationElapsed += DeltaTime;
+	constexpr float Step = 0.25f; // apply in small steps instead of every frame
+	while (ManaRegenerationElapsed >= Step) { ManaRegenerationElapsed -= Step; RestoreMana(Attributes->GetManaRegeneration() * Step); }
+}
+float AAPPlayerState::GetBaseMaxMana() const
+{
+	float Attack = 0.0f, MaxHealth = 0.0f, Defense = 0.0f, MaxMana = 0.0f;
+	UAPProgressionLibrary::GetPlayerBaseStats(GetCharacterLevel(), Attack, MaxHealth, Defense, MaxMana);
+	return FMath::Max(1.0f, MaxMana);
+}
+const FAPSkillDataRow* AAPPlayerState::FindSkill(FName SkillId) const
+{
+	return SkillDataTable && !SkillId.IsNone() ? SkillDataTable->FindRow<FAPSkillDataRow>(SkillId, TEXT("AAPPlayerState::FindSkill"), false) : nullptr;
+}
+bool AAPPlayerState::GetSkillData(FName SkillId, FAPSkillDataRow& OutSkill) const
+{
+	if (const FAPSkillDataRow* Skill = FindSkill(SkillId)) { OutSkill = *Skill; return true; }
+	return false;
+}
+float AAPPlayerState::GetSkillManaCost(FName SkillId) const
+{
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	if (!Skill) return 0.0f;
+	const float CostPercent = Skill->ManaCostPercent >= 0.0f ? Skill->ManaCostPercent : UAPProgressionLibrary::GetRecommendedManaCostPercent(Skill->DamageMultiplierPercent);
+	return FMath::RoundToFloat(GetBaseMaxMana() * CostPercent / 100.0f);
+}
+float AAPPlayerState::GetSkillCooldown(FName SkillId) const
+{
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	if (!Skill || !Attributes) return 0.0f;
+	return Skill->Cooldown * (1.0f - FMath::Clamp(Attributes->GetCooldownReduction(), 0.0f, 80.0f) / 100.0f);
+}
+float AAPPlayerState::GetSkillCooldownRemaining(FName SkillId) const
+{
+	const float* EndTime = SkillCooldownEndTimes.Find(SkillId);
+	return EndTime && GetWorld() ? FMath::Max(0.0f, *EndTime - GetWorld()->GetTimeSeconds()) : 0.0f;
+}
+bool AAPPlayerState::CanUseSkill(FName SkillId) const
+{
+	return FindSkill(SkillId) && !IsDead() && GetSkillCooldownRemaining(SkillId) <= 0.0f && GetMana() >= GetSkillManaCost(SkillId);
+}
+bool AAPPlayerState::TryCommitSkill(FName SkillId)
+{
+	if (!CanUseSkill(SkillId)) return false;
+	const float ManaCost = GetSkillManaCost(SkillId);
+	if (!SpendMana(ManaCost)) return false;
+	const float CooldownSeconds = GetSkillCooldown(SkillId);
+	SkillCooldownEndTimes.Add(SkillId, GetWorld()->GetTimeSeconds() + CooldownSeconds);
+	OnSkillCommitted(SkillId, CooldownSeconds, ManaCost);
+	return true;
+}
+float AAPPlayerState::RollSkillHitDamage(FName SkillId, bool& bOutCritical) const
+{
+	bOutCritical = false;
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	if (!Skill || !Attributes) return 0.0f;
+	const float Attack = Skill->DamageAttribute == EAPSkillDamageAttribute::Magic ? Attributes->GetMagicAttack() : Attributes->GetPhysicalAttack();
+	const float PerHitMultiplier = Skill->DamageMultiplierPercent / FMath::Max(1, Skill->HitCount);
+	return UAPProgressionLibrary::RollHitDamage(Attack, PerHitMultiplier, Attributes->GetCriticalChance(), Attributes->GetCriticalDamage(), bOutCritical);
+}
+float AAPPlayerState::ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCritical)
+{
+	bOutCritical = false;
+	if (!Target || IsDead()) return 0.0f;
+	const float RawDamage = RollSkillHitDamage(SkillId, bOutCritical);
+	if (RawDamage <= 0.0f) return 0.0f;
+	// The controller is passed as instigator so enemies credit EXP to this player on kill.
+	return UGameplayStatics::ApplyDamage(Target, RawDamage, GetPlayerController(), GetPawn(), nullptr);
+}
+float AAPPlayerState::RollBasicAttackDamage(bool& bOutCritical) const
+{
+	bOutCritical = false;
+	if (!Attributes) return 0.0f;
+	return UAPProgressionLibrary::RollHitDamage(Attributes->GetPhysicalAttack(), 100.0f, Attributes->GetCriticalChance(), Attributes->GetCriticalDamage(), bOutCritical);
 }
 void AAPPlayerState::UpdateCombatState()
 {

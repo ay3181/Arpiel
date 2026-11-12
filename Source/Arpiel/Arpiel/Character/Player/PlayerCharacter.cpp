@@ -1,6 +1,7 @@
 #include "Arpiel/Character/Player/PlayerCharacter.h"
 
 #include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/Character/Enemy/EnemyBase.h"
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Gameplay/APSkillDamageType.h"
 #include "Arpiel/Object/AttackProjectile.h"
@@ -91,7 +92,8 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 
 	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>())
 	{
-		const float FinalDamage = APPlayerState->ReceiveDamage(DamageAmount);
+		const AEnemyBase* AttackingEnemy = Cast<AEnemyBase>(DamageCauser);
+		const float FinalDamage = APPlayerState->ReceiveDamage(DamageAmount, AttackingEnemy ? AttackingEnemy->GetEnemyLevel() : 0);
 		if (APPlayerState->IsDead())
 		{
 			bIsDead = true;
@@ -207,7 +209,9 @@ void APlayerCharacter::FireBasicAttackProjectile(const FVector& AimLocation, boo
 		LaunchDirection.Rotation(),
 		SpawnParameters))
 	{
-		Projectile->LaunchInDirection(LaunchDirection, Attributes->GetPhysicalAttack());
+		// Basic attack = 100% PhysicalAttack, crit rolled per shot.
+		bool bCritical = false;
+		Projectile->LaunchInDirection(LaunchDirection, APPlayerState->RollBasicAttackDamage(bCritical));
 	}
 }
 

@@ -2,6 +2,12 @@
 
 #include "Arpiel/Character/NPC/APNPCBase.h"
 #include "Arpiel/Character/Player/PlayerCharacter.h"
+#include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/Character/Enemy/EnemyBase.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "Arpiel/Core/APGameState.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Blueprint/AIBlueprintHelperLibrary.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -46,6 +52,39 @@ void AAPPlayerController::BeginPlay()
 		{
 			InputSubsystem->AddMappingContext(PlayerMappingContext, 0);
 		}
+	}
+}
+
+void AAPPlayerController::BeginPlayingState()
+{
+	Super::BeginPlayingState();
+
+	RefreshGameScreen();
+}
+
+void AAPPlayerController::RefreshGameScreen()
+{
+	const TSubclassOf<UAPUserWidget> DesiredGameScreenClass = GetGameScreenClass();
+	if (!DesiredGameScreenClass)
+	{
+		return;
+	}
+
+	if (IsValid(GameScreenWidget) && GameScreenWidget->IsA(*DesiredGameScreenClass))
+	{
+		return;
+	}
+
+	if (IsValid(GameScreenWidget))
+	{
+		GameScreenWidget->RemoveFromParent();
+		GameScreenWidget = nullptr;
+	}
+
+	GameScreenWidget = CreateWidget<UAPUserWidget>(this, DesiredGameScreenClass);
+	if (IsValid(GameScreenWidget))
+	{
+		GameScreenWidget->AddToViewport(GameScreenZOrder);
 	}
 }
 
@@ -169,6 +208,12 @@ void AAPPlayerController::PlayerTick(float DeltaTime)
 	}
 }
 
+TSubclassOf<UAPUserWidget> AAPPlayerController::GetGameScreenClass() const
+{
+	const AAPGameState* APGameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	return APGameState && APGameState->IsInDungeon() ? DungeonHUDClass : TownHUDClass;
+}
+
 bool AAPPlayerController::GetCursorAimLocation(FVector& OutLocation) const
 {
 	FHitResult HitResult;
@@ -207,4 +252,64 @@ bool AAPPlayerController::GetCursorAimLocationAtHeight(float AimHeight, FVector&
 
 	OutLocation = RayOrigin + RayDirection * RayDistance;
 	return true;
+}
+
+void AAPPlayerController::DebugSkill(FName SkillId)
+{
+	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	APawn* PlayerPawn = GetPawn();
+	FAPSkillDataRow Skill;
+	if (!APPlayerState || !PlayerPawn || !APPlayerState->GetSkillData(SkillId, Skill))
+	{
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Red, FString::Printf(TEXT("[DebugSkill] '%s' not found (SkillDataTable assigned on PlayerState?)"), *SkillId.ToString()));
+		return;
+	}
+
+	// Nearest living enemy within the skill's range.
+	AEnemyBase* Target = nullptr;
+	float BestDistSq = FMath::Square(Skill.Range);
+	for (TActorIterator<AEnemyBase> It(GetWorld()); It; ++It)
+	{
+		const float DistSq = FVector::DistSquared(It->GetActorLocation(), PlayerPawn->GetActorLocation());
+		if (!It->IsDead() && DistSq <= BestDistSq) { BestDistSq = DistSq; Target = *It; }
+	}
+	if (!Target)
+	{
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Yellow, TEXT("[DebugSkill] No enemy in range"));
+		return;
+	}
+
+	const float Cost = APPlayerState->GetSkillManaCost(SkillId);
+	if (!APPlayerState->TryCommitSkill(SkillId))
+	{
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Yellow, FString::Printf(TEXT("[DebugSkill] %s not ready: cooldown %.1fs, mana %.0f/%.0f"),
+			*SkillId.ToString(), APPlayerState->GetSkillCooldownRemaining(SkillId), APPlayerState->GetMana(), Cost));
+		return;
+	}
+
+	float Total = 0.0f;
+	FString HitLog;
+	for (int32 Hit = 0; Hit < FMath::Max(1, Skill.HitCount) && !Target->IsDead(); ++Hit)
+	{
+		bool bCritical = false;
+		const float Dealt = APPlayerState->ApplySkillHit(SkillId, Target, bCritical);
+		Total += Dealt;
+		HitLog += FString::Printf(TEXT(" %.0f%s"), Dealt, bCritical ? TEXT("!") : TEXT(""));
+	}
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 6.0f, FColor::Cyan, FString::Printf(
+			TEXT("[DebugSkill] %s -> %s | hits:%s | total %.0f | enemy HP %.0f/%.0f | mana -%.0f (%.0f left) | CD %.1fs"),
+			*SkillId.ToString(), *Target->GetEnemyDisplayName().ToString(), *HitLog, Total,
+			Target->GetHealth(), Target->GetMaxHealth(), Cost, APPlayerState->GetMana(), APPlayerState->GetSkillCooldown(SkillId)));
+	}
+}
+
+void AAPPlayerController::DebugRefillMana()
+{
+	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>())
+	{
+		APPlayerState->RestoreMana(APPlayerState->GetMaxMana());
+	}
 }

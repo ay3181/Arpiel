@@ -1,0 +1,5 @@
+Name,DisplayName,DamageMultiplierPercent,HitCount,DamageAttribute,ManaCostPercent,Cooldown,Range
+Skill_QuickShot,"속사",200,1,Physical,-1,4,1200
+Skill_PiercingShot,"관통 사격",400,2,Physical,-1,10,1200
+Skill_ArcaneBurst,"마력 폭발",800,4,Magic,-1,25,800
+Skill_Ultimate,"궁극기",1500,5,Physical,-1,60,1500

@@ -42,9 +42,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Movement", meta = (ClampMin = "0.0"))
 	float Speed = 1800.0f;
 
-	/** Maximum time before an unblocked projectile cleans itself up. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Movement", meta = (ClampMin = "0.0"))
-	float ProjectileLifeSpan = 1.0f;
+	/** Maximum flight time before an unblocked projectile destroys itself. Configure per projectile Blueprint. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Movement", meta = (ClampMin = "0.1", UIMin = "0.1"))
+	float ProjectileLifeSpan = 3.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile|Damage")
 	TSubclassOf<UDamageType> DamageTypeClass;

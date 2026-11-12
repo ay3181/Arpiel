@@ -1,0 +1,132 @@
+#include "Arpiel/UI/APUIManagerSubsystem.h"
+
+#include "GameFramework/PlayerController.h"
+
+void UAPUIManagerSubsystem::Deinitialize()
+{
+	PopAllWidgets();
+	Super::Deinitialize();
+}
+
+UAPUserWidget* UAPUIManagerSubsystem::PushWidget(TSubclassOf<UAPUserWidget> WidgetClass, const int32 ZOrder)
+{
+	if (!WidgetClass)
+	{
+		return nullptr;
+	}
+
+	CleanInvalidWidgetsFromStack();
+	if (UAPUserWidget* TopWidget = GetTopWidget(); IsValid(TopWidget) && TopWidget->IsA(WidgetClass))
+	{
+		if (!TopWidget->IsInViewport())
+		{
+			TopWidget->AddToViewport(ZOrder);
+		}
+		return TopWidget;
+	}
+
+	APlayerController* OwningPlayer = GetOwningPlayerController();
+	if (!IsValid(OwningPlayer))
+	{
+		return nullptr;
+	}
+
+	UAPUserWidget* Widget = CreateWidget<UAPUserWidget>(OwningPlayer, WidgetClass);
+	if (!IsValid(Widget))
+	{
+		return nullptr;
+	}
+
+	Widget->AddToViewport(ZOrder);
+	WidgetStack.Add(Widget);
+	Widget->OnPushed();
+	return Widget;
+}
+
+bool UAPUIManagerSubsystem::RequestPopWidget()
+{
+	CleanInvalidWidgetsFromStack();
+
+	UAPUserWidget* Widget = GetTopWidget();
+	if (!IsValid(Widget) || Widget->IsPopRequested())
+	{
+		return false;
+	}
+
+	Widget->SetPopRequested(true);
+	Widget->OnPopRequested();
+	return true;
+}
+
+bool UAPUIManagerSubsystem::CompletePopWidget(UAPUserWidget* Widget)
+{
+	return RemoveWidgetFromStack(Widget, false);
+}
+
+void UAPUIManagerSubsystem::PopAllWidgets()
+{
+	while (UAPUserWidget* TopWidget = GetTopWidget())
+	{
+		RemoveWidgetFromStack(TopWidget, true);
+	}
+	CleanInvalidWidgetsFromStack();
+}
+
+UAPUserWidget* UAPUIManagerSubsystem::GetTopWidget() const
+{
+	for (int32 WidgetIndex = WidgetStack.Num() - 1; WidgetIndex >= 0; --WidgetIndex)
+	{
+		if (UAPUserWidget* Widget = WidgetStack[WidgetIndex].Get(); IsValid(Widget))
+		{
+			return Widget;
+		}
+	}
+	return nullptr;
+}
+
+bool UAPUIManagerSubsystem::RemoveWidgetFromStack(UAPUserWidget* Widget, const bool bForceRemove)
+{
+	if (!IsValid(Widget))
+	{
+		return false;
+	}
+
+	const int32 WidgetIndex = WidgetStack.IndexOfByPredicate(
+		[Widget](const TObjectPtr<UAPUserWidget>& StackWidget)
+		{
+			return StackWidget.Get() == Widget;
+		});
+	if (WidgetIndex == INDEX_NONE)
+	{
+		return false;
+	}
+
+	const bool bIsTopWidget = WidgetIndex == WidgetStack.Num() - 1;
+	if (!bForceRemove && !bIsTopWidget && !Widget->IsPopRequested())
+	{
+		return false;
+	}
+
+	WidgetStack.RemoveAt(WidgetIndex);
+	Widget->SetPopRequested(false);
+	Widget->OnPopped();
+	Widget->RemoveFromParent();
+	return true;
+}
+
+APlayerController* UAPUIManagerSubsystem::GetOwningPlayerController() const
+{
+	UGameInstance* GameInstance = GetGameInstance();
+	return IsValid(GameInstance) ? GameInstance->GetFirstLocalPlayerController() : nullptr;
+}
+
+void UAPUIManagerSubsystem::CleanInvalidWidgetsFromStack()
+{
+	for (int32 WidgetIndex = WidgetStack.Num() - 1; WidgetIndex >= 0; --WidgetIndex)
+	{
+		if (!IsValid(WidgetStack[WidgetIndex].Get()))
+		{
+			WidgetStack.RemoveAt(WidgetIndex);
+		}
+	}
+}

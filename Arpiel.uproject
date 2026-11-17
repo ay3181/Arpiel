@@ -48,13 +48,6 @@
 				"Linux",
 				"Mac"
 			]
-		},
-		{
-			"Name": "GoogleSheetLoader",
-			"Enabled": true,
-			"TargetAllowList": [
-				"Editor"
-			]
 		}
 	]
 }

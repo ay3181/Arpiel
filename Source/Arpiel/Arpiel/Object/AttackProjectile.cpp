@@ -2,6 +2,7 @@
 
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -45,7 +46,7 @@ AAttackProjectile::AAttackProjectile()
 	InitialLifeSpan = ProjectileLifeSpan;
 }
 
-void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float InDamage)
+void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float InDamage, bool bInIsCritical)
 {
 	const FVector Direction = WorldDirection.GetSafeNormal();
 
@@ -56,6 +57,7 @@ void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float I
 	}
 
 	Damage = InDamage;
+	bIsCritical = bInIsCritical;
 	bHasLaunched = true;
 
 	// Keep tunable Blueprint values authoritative if this function is called
@@ -134,12 +136,17 @@ void AAttackProjectile::HandleImpact(
 
 	if (HitActor && Damage > 0.0f)
 	{
-		UGameplayStatics::ApplyDamage(
+		const float FinalDamage = UGameplayStatics::ApplyDamage(
 			HitActor,
 			Damage,
 			GetInstigatorController(),
 			this,
 			DamageTypeClass);
+
+		if (UAPDamageNumberComponent* DamageNumberComponent = HitActor->FindComponentByClass<UAPDamageNumberComponent>())
+		{
+			DamageNumberComponent->ShowDamage(FinalDamage, bIsCritical);
+		}
 	}
 
 	OnProjectileImpact(HitActor, ImpactLocation, ImpactNormal);

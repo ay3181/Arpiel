@@ -1,4 +1,8 @@
 #include "Arpiel/Gameplay/APProgression.h"
+#include "Arpiel/Item/APEquipmentEnhancementRow.h"
+#include "Arpiel/Item/APEquipmentItemRow.h"
+#include "Arpiel/Item/APItemDataAsset.h"
+#include "Engine/DataTable.h"
 
 namespace APProgressionPrivate
 {
@@ -8,6 +12,35 @@ namespace APProgressionPrivate
 	{
 		const int32 Index = static_cast<int32>(Slot);
 		return S->EquipmentSlotWeights.IsValidIndex(Index) ? S->EquipmentSlotWeights[Index] : 0.0f;
+	}
+
+	static float GetSlotManaWeight(const UAPProgressionSettings* S, EAPEquipmentSlot Slot)
+	{
+		const int32 Index = static_cast<int32>(Slot);
+		return S->EquipmentSlotManaWeights.IsValidIndex(Index) ? S->EquipmentSlotManaWeights[Index] : 0.0f;
+	}
+
+	/** Row of the enhancement table whose EnhancementLevel matches, or nullptr (no table / no row). */
+	static const FAPEquipmentEnhancementRow* FindEnhancementRow(int32 EnhancementLevel)
+	{
+		const UAPProgressionSettings* S = GetDefault<UAPProgressionSettings>();
+		if (S->EquipmentEnhancementTable.IsNull()) return nullptr;
+		const UDataTable* Table = S->EquipmentEnhancementTable.LoadSynchronous();
+		if (!Table || Table->GetRowStruct() != FAPEquipmentEnhancementRow::StaticStruct()) return nullptr;
+		for (const TPair<FName, uint8*>& Pair : Table->GetRowMap())
+		{
+			const FAPEquipmentEnhancementRow* Row = reinterpret_cast<const FAPEquipmentEnhancementRow*>(Pair.Value);
+			if (Row && Row->EnhancementLevel == EnhancementLevel) return Row;
+		}
+		return nullptr;
+	}
+
+	static float RoundToTenth(float Value) { return FMath::RoundToFloat(Value * 10.0f) / 10.0f; }
+
+	static void FinalizeCombatPower(const UAPProgressionSettings* S, FAPEquipmentStats& Stats)
+	{
+		// Crit-neutral contribution, so pieces compare cleanly in tooltips. MaxMana is not part of combat power.
+		Stats.CombatPower = FMath::RoundToFloat(Stats.GetAttack() * S->AttackWeight + Stats.MaxHealth * S->HealthWeight + Stats.Defense * S->DefenseWeight);
 	}
 
 	static float CritFactor(float CritChance, float CritDamage)
@@ -31,10 +64,10 @@ UAPProgressionSettings::UAPProgressionSettings()
 	PlayerMaxHealthCurve = FAPLevelStatCurve(640.0f, 123.0f);  // Lv60 7897
 	PlayerAttackCurve    = FAPLevelStatCurve(120.0f, 11.51f);  // Lv60 799
 	PlayerDefenseCurve   = FAPLevelStatCurve(49.0f, 9.32f);    // Lv60 598
-	PlayerMaxManaCurve   = FAPLevelStatCurve(100.0f, 15.254f); // Lv60 1000
+	PlayerMaxManaCurve   = FAPLevelStatCurve(500.0f, 76.275f); // Lv60 5000
 
 	// Regions: 10 of every 12 levels from main quests, the rest from monsters.
-	auto AddRegion = [this](const TCHAR* Name, int32 Start, int32 End, float QuestLevels, float GearPower)
+	auto AddRegion = [this](const TCHAR* Name, int32 Start, int32 End, float QuestLevels, float GearPower, float GearMaxMana, float AccessoryCrit, float WeaponCritDamage)
 	{
 		FAPRegionData& R = Regions.AddDefaulted_GetRef();
 		R.DisplayName = FText::FromString(Name);
@@ -42,18 +75,26 @@ UAPProgressionSettings::UAPProgressionSettings()
 		R.EndLevel = End;
 		R.QuestLevels = QuestLevels;
 		R.GearPower = GearPower;
+		R.GearMaxMana = GearMaxMana;
+		R.AccessoryCriticalChance = AccessoryCrit;
+		R.WeaponCriticalDamage = WeaponCritDamage;
 	};
-	AddRegion(TEXT("Region 1"), 1, 13, 10.0f, 5500.0f);
-	AddRegion(TEXT("Region 2"), 13, 25, 10.0f, 13500.0f);
-	AddRegion(TEXT("Region 3"), 25, 36, 9.0f, 21500.0f);
-	AddRegion(TEXT("Region 4"), 36, 48, 10.0f, 29500.0f);
-	AddRegion(TEXT("Region 5"), 48, 60, 10.0f, 41000.0f);
-	AddRegion(TEXT("Endgame"), 60, 60, 0.0f, 58000.0f);
+	// Every region is 25% stronger at +0. With the enhancement curve below,
+	// previous-region +10 == next-region +0 and +12 ~= next-region +2~3.
+	// Same numbers as Reference/ItemDataTables/DT_Equipment.csv.
+	AddRegion(TEXT("Region 1"), 1, 13, 10.0f, 5500.0f, 287.0f, 2.0f, 6.0f);
+	AddRegion(TEXT("Region 2"), 13, 25, 10.0f, 6875.0f, 562.0f, 3.0f, 9.0f);
+	AddRegion(TEXT("Region 3"), 25, 36, 9.0f, 8594.0f, 813.0f, 4.0f, 12.0f);
+	AddRegion(TEXT("Region 4"), 36, 48, 10.0f, 10742.0f, 1088.0f, 5.0f, 15.0f);
+	AddRegion(TEXT("Region 5"), 48, 60, 10.0f, 13428.0f, 1363.0f, 6.0f, 18.0f);
+	AddRegion(TEXT("Endgame"), 60, 60, 0.0f, 16785.0f, 1500.0f, 8.0f, 24.0f);
 
 	// Weapon > Head = Top = Bottom = Shoes > Accessory
 	EquipmentSlotWeights = { 0.30f, 0.15f, 0.15f, 0.15f, 0.15f, 0.10f };
-	// Spread kept under the region-to-region gap so region N+1 Basic > region N Master.
-	EquipmentTierMultipliers = { 0.88f, 0.96f, 1.04f, 1.12f };
+	// MaxMana: Head 35%, Top 20%, Bottom 15%, Accessory 30% (weapons and shoes give none).
+	EquipmentSlotManaWeights = { 0.0f, 0.35f, 0.20f, 0.15f, 0.0f, 0.30f };
+	// Same as DT_EquipmentEnhancement.csv. Bigger steps at +3 / +6 / +9 (tier up).
+	EquipmentEnhancementMultipliers = { 1.000f, 1.015f, 1.030f, 1.055f, 1.075f, 1.095f, 1.125f, 1.150f, 1.175f, 1.215f, 1.250f, 1.280f, 1.310f };
 
 	// Hit counts are for the player's BASIC attack at equal level; skills are expected to do most of the work.
 	NormalEnemy.BasicHitsToKill = 20.0f;
@@ -163,58 +204,188 @@ float UAPProgressionLibrary::CalculateCombatPower(float Attack, float MaxHealth,
 
 void UAPProgressionLibrary::GetExpectedPlayerStats(int32 InLevel, float& OutAttack, float& OutMaxHealth, float& OutDefense)
 {
-	using namespace APProgressionPrivate;
 	const UAPProgressionSettings* S = GetDefault<UAPProgressionSettings>();
 
 	float Mana = 0.0f;
 	GetPlayerBaseStats(InLevel, OutAttack, OutMaxHealth, OutDefense, Mana);
 
-	// Gear covers whatever is missing to reach Level * ExpectedCombatPowerPerLevel (levels above the cap keep rising: hard content).
-	const float GearPower = FMath::Max(0.0f, FMath::Max(1, InLevel) * S->ExpectedCombatPowerPerLevel - CalculateCombatPower(OutAttack, OutMaxHealth, OutDefense));
-
-	const float Weapon = GetSlotWeight(S, EAPEquipmentSlot::Weapon);
-	const float Accessory = GetSlotWeight(S, EAPEquipmentSlot::Accessory);
-	const float Armor = GetSlotWeight(S, EAPEquipmentSlot::Head) + GetSlotWeight(S, EAPEquipmentSlot::UpperBody)
-		+ GetSlotWeight(S, EAPEquipmentSlot::LowerBody) + GetSlotWeight(S, EAPEquipmentSlot::Shoes);
-
-	OutAttack += SafeDiv(GearPower * (Weapon + Accessory * S->AccessoryAttackShare), S->AttackWeight);
-	OutMaxHealth += SafeDiv(GearPower * (Armor * S->ArmorHealthShare + Accessory * (1.0f - S->AccessoryAttackShare)), S->HealthWeight);
-	OutDefense += SafeDiv(GearPower * Armor * (1.0f - S->ArmorHealthShare), S->DefenseWeight);
+	// A player who follows the main path starts a region at +0 and reaches +12 at its end.
+	int32 RegionIndex = 0;
+	for (int32 Index = 0; Index < S->Regions.Num(); ++Index)
+	{
+		if (InLevel >= S->Regions[Index].StartLevel) RegionIndex = Index;
+	}
+	FAPRegionData Region;
+	if (!GetRegionData(RegionIndex, Region)) return;
+	const int32 RegionSpan = FMath::Max(1, Region.EndLevel - Region.StartLevel);
+	const int32 EnhancementLevel = FMath::Clamp(FMath::FloorToInt(12.0f * (InLevel - Region.StartLevel) / RegionSpan), 0, 12);
+	for (int32 SlotIndex = 0; SlotIndex <= static_cast<int32>(EAPEquipmentSlot::Accessory); ++SlotIndex)
+	{
+		// The on-pace player wears the accessory that matches their class, so only the larger attack counts.
+		const FAPEquipmentStats Stats = GetEquipmentStats(RegionIndex, EnhancementLevel, static_cast<EAPEquipmentSlot>(SlotIndex));
+		OutAttack += Stats.GetAttack();
+		OutMaxHealth += Stats.MaxHealth;
+		OutDefense += Stats.Defense;
+	}
 }
 
 // ---------------- Equipment ----------------
 
-FAPEquipmentStats UAPProgressionLibrary::GetEquipmentStats(int32 RegionIndex, EAPEquipmentTier Tier, EAPEquipmentSlot Slot)
+FAPEquipmentStats UAPProgressionLibrary::GetEquipmentStats(int32 RegionIndex, int32 EnhancementLevel, EAPEquipmentSlot Slot, EAPEquipmentAttackType AccessoryAttackType)
 {
 	using namespace APProgressionPrivate;
 	const UAPProgressionSettings* S = GetDefault<UAPProgressionSettings>();
 	FAPEquipmentStats Stats;
 
 	FAPRegionData Region;
-	const int32 TierIndex = static_cast<int32>(Tier);
-	if (!GetRegionData(RegionIndex, Region) || !S->EquipmentTierMultipliers.IsValidIndex(TierIndex))
+	if (!GetRegionData(RegionIndex, Region))
 	{
 		return Stats;
 	}
 
-	const float SlotPower = Region.GearPower * S->EquipmentTierMultipliers[TierIndex] * GetSlotWeight(S, Slot);
+	// Build the +0 piece, then scale it exactly like a DataTable item.
+	const float SlotPower = Region.GearPower * GetSlotWeight(S, Slot);
+	Stats.MaxMana = FMath::FloorToFloat(Region.GearMaxMana * GetSlotManaWeight(S, Slot));
 	switch (Slot)
 	{
 	case EAPEquipmentSlot::Weapon:
-		Stats.Attack = FMath::FloorToFloat(SafeDiv(SlotPower, S->AttackWeight));
+	{
+		const float Attack = FMath::FloorToFloat(SafeDiv(SlotPower, S->AttackWeight));
+		Stats.PhysicalAttack = Attack;
+		Stats.MagicAttack = Attack;
+		Stats.CriticalDamage = Region.WeaponCriticalDamage;
 		break;
+	}
 	case EAPEquipmentSlot::Accessory:
-		Stats.Attack = FMath::FloorToFloat(SafeDiv(SlotPower * S->AccessoryAttackShare, S->AttackWeight));
+	{
+		const float Attack = FMath::FloorToFloat(SafeDiv(SlotPower * S->AccessoryAttackShare, S->AttackWeight));
+		if (AccessoryAttackType == EAPEquipmentAttackType::Magic || AccessoryAttackType == EAPEquipmentAttackType::Both) Stats.MagicAttack = Attack;
+		if (AccessoryAttackType != EAPEquipmentAttackType::Magic) Stats.PhysicalAttack = Attack;
 		Stats.MaxHealth = FMath::FloorToFloat(SafeDiv(SlotPower * (1.0f - S->AccessoryAttackShare), S->HealthWeight));
+		Stats.CriticalChance = Region.AccessoryCriticalChance;
 		break;
+	}
 	default: // Head / UpperBody / LowerBody / Shoes
 		Stats.MaxHealth = FMath::FloorToFloat(SafeDiv(SlotPower * S->ArmorHealthShare, S->HealthWeight));
 		Stats.Defense = FMath::FloorToFloat(SafeDiv(SlotPower * (1.0f - S->ArmorHealthShare), S->DefenseWeight));
 		break;
 	}
-	// Crit-neutral contribution, so pieces compare cleanly in tooltips.
-	Stats.CombatPower = FMath::RoundToFloat(Stats.Attack * S->AttackWeight + Stats.MaxHealth * S->HealthWeight + Stats.Defense * S->DefenseWeight);
+	return ScaleEquipmentStats(Stats, EnhancementLevel);
+}
+
+FAPEquipmentStats UAPProgressionLibrary::GetItemEquipmentStats(const UAPItemDataAsset* Item, int32 EnhancementLevel)
+{
+	if (!Item || !Item->IsEquipment()) return FAPEquipmentStats();
+
+	FAPEquipmentItemRow Row;
+	if (Item->GetEquipmentRowData(Row))
+	{
+		return ScaleEquipmentStats(Row.GetBaseStats(), EnhancementLevel);
+	}
+	// No row assigned: old formula path. Accessories without a row keep the legacy behaviour (attack on both sides).
+	return GetEquipmentStats(Item->RegionIndex, EnhancementLevel, Item->EquipmentSlot, EAPEquipmentAttackType::Both);
+}
+
+FAPEquipmentStats UAPProgressionLibrary::ScaleEquipmentStats(const FAPEquipmentStats& BaseStats, int32 EnhancementLevel)
+{
+	using namespace APProgressionPrivate;
+	const float M = GetEquipmentEnhancementMultiplier(EnhancementLevel);
+	FAPEquipmentStats Stats;
+	Stats.PhysicalAttack = FMath::FloorToFloat(BaseStats.PhysicalAttack * M);
+	Stats.MagicAttack = FMath::FloorToFloat(BaseStats.MagicAttack * M);
+	Stats.MaxHealth = FMath::FloorToFloat(BaseStats.MaxHealth * M);
+	Stats.MaxMana = FMath::FloorToFloat(BaseStats.MaxMana * M);
+	Stats.Defense = FMath::FloorToFloat(BaseStats.Defense * M);
+	Stats.CriticalChance = RoundToTenth(BaseStats.CriticalChance * M);
+	Stats.CriticalDamage = RoundToTenth(BaseStats.CriticalDamage * M);
+	FinalizeCombatPower(GetDefault<UAPProgressionSettings>(), Stats);
 	return Stats;
+}
+
+float UAPProgressionLibrary::GetEquipmentEnhancementMultiplier(int32 EnhancementLevel)
+{
+	const int32 Level = FMath::Clamp(EnhancementLevel, 0, 12);
+	if (const FAPEquipmentEnhancementRow* Row = APProgressionPrivate::FindEnhancementRow(Level))
+	{
+		return FMath::Max(0.0f, Row->StatMultiplier);
+	}
+	const TArray<float>& Multipliers = GetDefault<UAPProgressionSettings>()->EquipmentEnhancementMultipliers;
+	return Multipliers.IsValidIndex(Level) ? Multipliers[Level] : 1.0f;
+}
+
+int32 UAPProgressionLibrary::GetRequiredGemCount(int32 EnhancementLevel)
+{
+	if (!CanEnhanceEquipment(EnhancementLevel)) return 0;
+	const FAPEquipmentEnhancementRow* Row = APProgressionPrivate::FindEnhancementRow(EnhancementLevel + 1);
+	return Row ? FMath::Max(0, Row->GemCount) : 1;
+}
+
+EAPEquipmentTier UAPProgressionLibrary::GetEquipmentTierForEnhancementLevel(int32 EnhancementLevel)
+{
+	const int32 Level = FMath::Clamp(EnhancementLevel, 0, 12);
+	if (Level <= 2) return EAPEquipmentTier::Basic;
+	if (Level <= 5) return EAPEquipmentTier::Intermediate;
+	if (Level <= 8) return EAPEquipmentTier::Advanced;
+	return EAPEquipmentTier::Master;
+}
+
+EAPEnhancementGemGrade UAPProgressionLibrary::GetRequiredGemGrade(int32 EnhancementLevel)
+{
+	// The material belongs to the level being reached: +2 -> +3 consumes a 중급 gem.
+	const int32 Level = FMath::Clamp(EnhancementLevel + 1, 0, 12);
+	if (const FAPEquipmentEnhancementRow* Row = APProgressionPrivate::FindEnhancementRow(Level))
+	{
+		return Row->RequiredGemGrade;
+	}
+	if (Level <= 2) return EAPEnhancementGemGrade::Lower;
+	if (Level <= 5) return EAPEnhancementGemGrade::Middle;
+	if (Level <= 8) return EAPEnhancementGemGrade::Upper;
+	return EAPEnhancementGemGrade::Supreme;
+}
+
+bool UAPProgressionLibrary::CanEnhanceEquipment(int32 EnhancementLevel)
+{
+	return EnhancementLevel >= 0 && EnhancementLevel < 12;
+}
+
+FText UAPProgressionLibrary::GetEnhancedEquipmentDisplayName(const FText& BaseItemName, int32 RegionIndex, int32 EnhancementLevel)
+{
+	FAPRegionData Region;
+	const FText RegionName = GetRegionData(RegionIndex, Region) ? Region.DisplayName : FText::GetEmpty();
+	const EAPEquipmentTier Tier = GetEquipmentTierForEnhancementLevel(EnhancementLevel);
+	const FText TierName = StaticEnum<EAPEquipmentTier>()->GetDisplayNameTextByValue(static_cast<int64>(Tier));
+	return FText::Format(NSLOCTEXT("APProgression", "EnhancedEquipmentName", "{0} {1}의 {2}"), TierName, RegionName, BaseItemName);
+}
+
+// ---------------- Classes ----------------
+
+EAPWeaponType UAPProgressionLibrary::GetWeaponTypeForClass(EAPCharacterClass CharacterClass)
+{
+	switch (CharacterClass)
+	{
+	case EAPCharacterClass::Mage:     return EAPWeaponType::Ruler;
+	case EAPCharacterClass::Ninja:    return EAPWeaponType::Shuriken;
+	case EAPCharacterClass::Healer:   return EAPWeaponType::Syringe;
+	case EAPCharacterClass::Summoner: return EAPWeaponType::Lantern;
+	default:                          return EAPWeaponType::None;
+	}
+}
+
+EAPEquipmentAttackType UAPProgressionLibrary::GetPrimaryAttackTypeForClass(EAPCharacterClass CharacterClass)
+{
+	switch (CharacterClass)
+	{
+	case EAPCharacterClass::Ninja:
+	case EAPCharacterClass::Healer:   return EAPEquipmentAttackType::Physical; // "hit the enemy before allies get hurt"
+	case EAPCharacterClass::Mage:
+	case EAPCharacterClass::Summoner: return EAPEquipmentAttackType::Magic;
+	default:                          return EAPEquipmentAttackType::Both;
+	}
+}
+
+bool UAPProgressionLibrary::CanClassUseWeapon(EAPCharacterClass CharacterClass, EAPWeaponType WeaponType)
+{
+	return WeaponType == EAPWeaponType::None || CharacterClass == EAPCharacterClass::None || GetWeaponTypeForClass(CharacterClass) == WeaponType;
 }
 
 // ---------------- Combat ----------------
@@ -241,9 +412,17 @@ float UAPProgressionLibrary::GetLevelGapDamageMultiplier(int32 AttackerLevel, in
 
 float UAPProgressionLibrary::RollHitDamage(float Attack, float MultiplierPercent, float CritChance, float CritDamage, bool& bOutCritical)
 {
+	const UAPProgressionSettings* S = GetDefault<UAPProgressionSettings>();
 	bOutCritical = FMath::FRand() * 100.0f < FMath::Clamp(CritChance, 0.0f, 100.0f);
 	const float Base = FMath::Max(0.0f, Attack) * FMath::Max(0.0f, MultiplierPercent) / 100.0f;
-	return bOutCritical ? Base * FMath::Max(100.0f, CritDamage) / 100.0f : Base;
+	const float CriticalMultiplier = bOutCritical ? FMath::Max(100.0f, CritDamage) / 100.0f : 1.0f;
+	const float ScaledDamage = Base * CriticalMultiplier * S->PlayerDamageNumberMultiplier;
+	return FMath::Max(0.0f, ScaledDamage + FMath::RandRange(-S->PlayerDamageFlatVariance, S->PlayerDamageFlatVariance));
+}
+
+float UAPProgressionLibrary::GetPlayerDamageNumberMultiplier()
+{
+	return GetDefault<UAPProgressionSettings>()->PlayerDamageNumberMultiplier;
 }
 
 float UAPProgressionLibrary::GetRecommendedManaCostPercent(float TotalMultiplierPercent)

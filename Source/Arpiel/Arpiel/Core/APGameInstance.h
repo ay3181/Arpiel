@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/GameInstance.h"
+#include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Arpiel/Item/APItemTypes.h"
 #include "APGameInstance.generated.h"
 
@@ -40,10 +41,14 @@ struct FAPPlayerRuntimeSnapshot
 	UPROPERTY() int32 Gold = 0;
 	UPROPERTY() int32 UnspentStatPoints = 0;
 	UPROPERTY() int32 SkillPoints = 0;
+	UPROPERTY() EAPCharacterClass CharacterClass = EAPCharacterClass::None;
 
 	UPROPERTY() TArray<FAPItemSlot> EquipmentInventory;
+	/** Registered quickslot items (item references, not inventory slot indices). */
+	UPROPERTY() TArray<TObjectPtr<UAPItemDataAsset>> QuickslotItems;
 	UPROPERTY() TArray<FAPItemSlot> ConsumableInventory;
 	UPROPERTY() TArray<FAPItemSlot> MaterialInventory;
+	UPROPERTY() TArray<FAPItemSlot> GrowthInventory;
 	UPROPERTY() TArray<FAPItemSlot> QuestInventory;
 	UPROPERTY() TArray<FAPItemSlot> MiscellaneousInventory;
 	UPROPERTY() FAPItemSlot Weapon;
@@ -61,8 +66,30 @@ class ARPIEL_API UAPGameInstance : public UGameInstance
 	GENERATED_BODY()
 
 public:
+	DECLARE_MULTICAST_DELEGATE(FOnPlayerProfileChanged);
+
 	virtual void Init() override;
 	virtual void Shutdown() override;
+
+	/** Stores the player name chosen during character creation. Empty values fall back to 타마데 치유. */
+	UFUNCTION(BlueprintCallable, Category = "Player|Name") void SetPlayerName(const FString& InFamilyName, const FString& InGivenName);
+	UFUNCTION(BlueprintPure, Category = "Player|Name") FText GetPlayerFamilyName() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Name") FText GetPlayerGivenName() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Name") FText GetPlayerFullName() const;
+
+	/** Guild/club is session-persistent now and can later be replaced by replicated guild data. */
+	UFUNCTION(BlueprintCallable, Category = "Player|Guild") void SetPlayerGuildName(const FString& InGuildName);
+	UFUNCTION(BlueprintPure, Category = "Player|Guild") FText GetPlayerGuildName() const;
+
+	/** Stores the row selected at character creation; its portrait is used by the character window. */
+	UFUNCTION(BlueprintCallable, Category = "Player|Character") void SetSelectedPlayerCharacterData(FDataTableRowHandle InCharacterData);
+	UFUNCTION(BlueprintPure, Category = "Player|Character") bool GetSelectedPlayerCharacterData(FPlayerCharacterDataRow& OutCharacterData) const;
+	UFUNCTION(BlueprintPure, Category = "Player|Character") UTexture2D* GetPlayerPortrait() const;
+
+	FOnPlayerProfileChanged OnPlayerProfileChanged;
+
+	/** Replaces {PlayerFamilyName}, {PlayerGivenName}, {PlayerFullName}, and legacy {UserName} in dialogue text. */
+	static FText FormatPlayerNameTokens(const UObject* WorldContextObject, const FText& TemplateText);
 
 	/** Can also be called before any custom map transition initiated from Blueprint. */
 	UFUNCTION(BlueprintCallable, Category = "RPG|Persistence") void CaptureActivePlayerState();
@@ -72,6 +99,12 @@ public:
 	void RestorePlayerStateIfPending(AAPPlayerState* PlayerState);
 
 private:
+	UPROPERTY(Transient) FString PlayerFamilyName = TEXT("타마데");
+	UPROPERTY(Transient) FString PlayerGivenName = TEXT("치유");
+	UPROPERTY(Transient) FString PlayerGuildName = TEXT("무소속");
+	/** Used until character creation selects a row at runtime. */
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Character") FDataTableRowHandle DefaultPlayerCharacterData;
+	UPROPERTY(Transient) FDataTableRowHandle SelectedPlayerCharacterData;
 	UPROPERTY(Transient) FAPPlayerRuntimeSnapshot PlayerSnapshot;
 	bool bRestorePending = false;
 	FDelegateHandle PreLoadMapHandle;

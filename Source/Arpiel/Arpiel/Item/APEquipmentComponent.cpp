@@ -1,6 +1,7 @@
 #include "Arpiel/Item/APEquipmentComponent.h"
 #include "Arpiel/Item/APInventoryComponent.h"
 #include "Arpiel/Item/APItemDataAsset.h"
+#include "Arpiel/Character/Player/APPlayerState.h"
 
 UAPEquipmentComponent::UAPEquipmentComponent() { PrimaryComponentTick.bCanEverTick = false; }
 void UAPEquipmentComponent::BeginPlay()
@@ -32,19 +33,37 @@ bool UAPEquipmentComponent::EquipFromInventory(int32 InventorySlotIndex, int32 A
 {
 	if (!Inventory) Inventory = GetOwner() ? GetOwner()->FindComponentByClass<UAPInventoryComponent>() : nullptr;
 	const FAPItemSlot Candidate = Inventory ? Inventory->GetSlot(EAPItemCategory::Equipment, InventorySlotIndex) : FAPItemSlot();
-	if (Candidate.IsEmpty() || !Candidate.Item || !Candidate.Item->IsEquipment()) return false;
-	FAPItemSlot* Destination = GetMutableEquippedItem(Candidate.Item->EquipmentSlot, AccessoryIndex); if (!Destination) return false;
-	if (!Destination->IsEmpty()) { int32 Added = 0; if (!Inventory->AddItem(Destination->Item, 1, Added) || Added != 1) return false; }
-	UAPItemDataAsset* TakenItem = nullptr; if (!Inventory->TakeSingleItemFromSlot(InventorySlotIndex, TakenItem)) return false;
-	Destination->Item = TakenItem; Destination->Quantity = 1; OnEquipmentChanged.Broadcast(); return true;
+	if (Candidate.IsEmpty() || !Candidate.Item || !CanEquipItem(Candidate.Item)) return false;
+	FAPItemSlot* Destination = GetMutableEquippedItem(Candidate.Item->GetEquipmentSlot(), AccessoryIndex); if (!Destination) return false;
+	if (!Destination->IsEmpty() && !Inventory->AddEquipmentItem(*Destination)) return false;
+	FAPItemSlot TakenItem;
+	if (!Inventory->TakeSingleItemFromSlot(InventorySlotIndex, TakenItem)) return false;
+	*Destination = TakenItem;
+	OnEquipmentChanged.Broadcast();
+	return true;
+}
+bool UAPEquipmentComponent::CanEquipItem(const UAPItemDataAsset* Item) const
+{
+	if (!Item || !Item->IsEquipment()) return false;
+	// The component lives on AAPPlayerState; other owners have no class restriction.
+	const AAPPlayerState* PlayerState = Cast<AAPPlayerState>(GetOwner());
+	return Item->CanBeEquippedBy(PlayerState ? PlayerState->GetCharacterClass() : EAPCharacterClass::None);
 }
 bool UAPEquipmentComponent::Unequip(EAPEquipmentSlot Slot, int32 AccessoryIndex)
 {
 	if (!Inventory) Inventory = GetOwner() ? GetOwner()->FindComponentByClass<UAPInventoryComponent>() : nullptr;
 	FAPItemSlot* Equipped = GetMutableEquippedItem(Slot, AccessoryIndex);
 	if (!Inventory || !Equipped || Equipped->IsEmpty()) return false;
-	int32 Added = 0; if (!Inventory->AddItem(Equipped->Item, 1, Added) || Added != 1) return false;
+	if (!Inventory->AddEquipmentItem(*Equipped)) return false;
 	Equipped->Clear(); OnEquipmentChanged.Broadcast(); return true;
+}
+bool UAPEquipmentComponent::EnhanceEquipped(EAPEquipmentSlot Slot, int32 AccessoryIndex)
+{
+	if (!Inventory) Inventory = GetOwner() ? GetOwner()->FindComponentByClass<UAPInventoryComponent>() : nullptr;
+	FAPItemSlot* Equipped = GetMutableEquippedItem(Slot, AccessoryIndex);
+	if (!Inventory || !Equipped || Equipped->IsEmpty() || !Inventory->EnhanceEquipment(*Equipped)) return false;
+	OnEquipmentChanged.Broadcast();
+	return true;
 }
 FAPItemSlot* UAPEquipmentComponent::GetMutableEquippedItem(EAPEquipmentSlot Slot, int32 AccessoryIndex)
 {

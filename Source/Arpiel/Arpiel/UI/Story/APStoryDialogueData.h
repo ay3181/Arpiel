@@ -1,0 +1,151 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataTable.h"
+#include "Kismet/BlueprintFunctionLibrary.h"
+#include "Arpiel/UI/Story/APStoryDialogueWidget.h"
+#include "APStoryDialogueData.generated.h"
+
+class UTexture2D;
+
+/** One character's body, face-expression assets, and face placement data. */
+USTRUCT(BlueprintType)
+struct FAPStoryCharacterRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character")
+	FText DisplayName;
+
+	/** Informational column for authoring: Left or Right. The dialogue resolver infers side from PlayerCharacterId. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character")
+	FName DefaultSide;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character")
+	TSoftObjectPtr<UTexture2D> BodyTexture;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	float FaceOffsetX = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	float FaceOffsetY = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	float FaceScale = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	FName DefaultExpressionId = TEXT("Normal");
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceNormal;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceHappy;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceAngry;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceSad;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceJoy;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceSurprise;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character|Face")
+	TSoftObjectPtr<UTexture2D> FaceExtra;
+};
+
+/** A single imported dialogue row. Blank state columns intentionally mean "keep the prior value". */
+USTRUCT(BlueprintType)
+struct FAPStoryDialogueRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	FName SceneId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	int32 Order = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
+	FText LocationLabel;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
+	FName NpcCharacterId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
+	FName NpcExpressionId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
+	FName PlayerExpressionId;
+
+	/** Blank keeps the prior speaker. Use Narration to intentionally clear the speaker name. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
+	FName SpeakerId;
+
+	/** Blank defaults to Default. Valid values: Default, Shout. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Presentation")
+	FName BubbleType;
+
+	/** Blank derives Left/Right from SpeakerId. Valid overrides: Left, Right, Both, None. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Presentation")
+	FName TailMode;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue", meta = (MultiLine = "true"))
+	FText DialogueText;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	float AutoAdvanceSeconds = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	FName EventId;
+};
+
+/** State retained by the story controller while it walks dialogue rows. */
+USTRUCT(BlueprintType)
+struct FAPStoryDialogueRuntimeState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	FName PlayerCharacterId = TEXT("Player");
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story Dialogue")
+	FText CurrentLocationLabel;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story Dialogue")
+	FName CurrentNpcCharacterId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story Dialogue")
+	FName CurrentNpcExpressionId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story Dialogue")
+	FName CurrentPlayerExpressionId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Story Dialogue")
+	FName CurrentSpeakerId;
+};
+
+/** Converts sparse Data Table rows into complete view data for UAPStoryDialogueWidget. */
+UCLASS()
+class ARPIEL_API UAPStoryDialogueDataLibrary : public UBlueprintFunctionLibrary
+{
+	GENERATED_BODY()
+
+public:
+	/** Applies a sparse row to InOutState. Blank state values keep their previous values. */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue", meta = (DisplayName = "Resolve Story Dialogue Row", WorldContext = "WorldContextObject", DefaultToSelf = "WorldContextObject"))
+	static bool ResolveDialogueRow(UObject* WorldContextObject, const FAPStoryDialogueRow& DialogueRow, const UDataTable* CharacterTable, UPARAM(ref) FAPStoryDialogueRuntimeState& InOutState, FAPStoryDialogueViewData& OutViewData);
+
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
+	static void ResetDialogueState(FName PlayerCharacterId, FAPStoryDialogueRuntimeState& OutState);
+
+private:
+	static const FAPStoryCharacterRow* FindCharacterRow(const UDataTable* CharacterTable, FName CharacterId);
+	static UTexture2D* LoadFaceTexture(const FAPStoryCharacterRow& CharacterRow, FName ExpressionId);
+	static EAPStoryBubbleType ResolveBubbleType(FName BubbleType);
+	static EAPStoryTailMode ResolveTailMode(FName TailMode, FName SpeakerId, FName PlayerCharacterId);
+};

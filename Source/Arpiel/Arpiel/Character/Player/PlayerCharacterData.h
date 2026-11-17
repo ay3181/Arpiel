@@ -2,12 +2,22 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
+#include "Arpiel/Item/APItemTypes.h"
 #include "PlayerCharacterData.generated.h"
 
 class UAnimInstance;
 class USkeletalMesh;
+class UTexture2D;
 
-/** A selectable player-character model and its shared Animation Blueprint. */
+/**
+ * One selectable player character and their level-one base combat stats.
+ * The Initial* values are divided by the shared Lv1 curve (HP 640 / MP 500 / ATK 120 / DEF 49)
+ * and that ratio is applied at every level, so a character keeps its identity while growing on the curve.
+ *
+ * Create the table with this row type and use the row name as the stable
+ * character identifier.  The explicit ModelName remains for UI/debug display
+ * and preserves compatibility with the existing character-selection flow.
+ */
 USTRUCT(BlueprintType)
 struct ARPIEL_API FPlayerCharacterDataRow : public FTableRowBase
 {
@@ -16,6 +26,35 @@ struct ARPIEL_API FPlayerCharacterDataRow : public FTableRowBase
 	/** Unique row/model identifier, for example "Lucy". */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
 	FName ModelName;
+
+	/** Character job/class used for equipment restrictions and combat behavior. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
+	EAPCharacterClass CharacterClass = EAPCharacterClass::None;
+
+	/** Primary attack attribute for this character. Set this to Physical or Magic. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
+	EAPEquipmentAttackType PrimaryAttackType = EAPEquipmentAttackType::Physical;
+
+	/** Starting maximum and current HP at level 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "1.0"))
+	float InitialHealth = 640.0f;
+
+	/** Starting maximum and current MP at level 1. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
+	float InitialMana = 500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
+	float InitialPhysicalAttack = 120.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
+	float InitialMagicAttack = 120.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
+	float InitialDefense = 49.0f;
+
+	/** Profile image shown by the character window. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	TSoftObjectPtr<UTexture2D> Portrait;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
 	TObjectPtr<USkeletalMesh> SkeletalMesh = nullptr;

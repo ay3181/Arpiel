@@ -9,6 +9,7 @@ class UCameraComponent;
 class USpringArmComponent;
 class UAnimMontage;
 class AAttackProjectile;
+class UAPDamageNumberComponent;
 
 /** Player pawn: camera, movement presentation, and damage forwarding only. */
 UCLASS()
@@ -58,6 +59,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<USpringArmComponent> CameraBoom;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UAPDamageNumberComponent> DamageNumberComponent;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<UCameraComponent> FollowCamera;
 
@@ -87,7 +91,7 @@ protected:
 
 	/** World-space direction used by every zoom level. The camera never rotates from mouse input. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera")
-	float FixedCameraYaw = 45.0f;
+	float FixedCameraYaw = 0.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|Zoom")
 	float QuarterViewFOV = 85.0f;

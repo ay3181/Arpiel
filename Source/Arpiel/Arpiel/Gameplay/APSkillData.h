@@ -48,7 +48,22 @@ struct ARPIEL_API FAPSkillDataRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Cost", meta = (ClampMin = "0.0"))
 	float Cooldown = 8.0f;
 
-	/** Used by debug/AI targeting until real hit detection is made with the animation. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill", meta = (ClampMin = "0.0"))
+	/**
+	 * Max cast distance (horizontal) from the player to the skill's center point.
+	 * The center is the ground point under the mouse; if the mouse is farther than this, it is pulled back to this distance.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Area", meta = (ClampMin = "0.0"))
 	float Range = 1200.0f;
+
+	/** Radius of the hit area around the center point (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Area", meta = (ClampMin = "1.0"))
+	float AreaRadius = 300.0f;
+
+	/** Seconds between hits. 0 = all HitCount hits land at once. Each hit re-checks the area, so enemies that walk in get hit too. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Area", meta = (ClampMin = "0.0"))
+	float HitInterval = 0.0f;
+
+	/** Max enemies hit per hit (closest to the center first). 0 = unlimited. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Area", meta = (ClampMin = "0"))
+	int32 MaxTargets = 0;
 };

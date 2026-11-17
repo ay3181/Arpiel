@@ -46,6 +46,8 @@ void UAPStoryDialogueWidget::PresentDialogue(const FAPStoryDialogueViewData& Vie
 	SetImageTexture(NPCFaceImage, CurrentViewData.NPCFaceTexture);
 	SetImageTexture(PlayerBodyImage, CurrentViewData.PlayerBodyTexture);
 	SetImageTexture(PlayerFaceImage, CurrentViewData.PlayerFaceTexture);
+	ApplyFaceTransform(NPCFaceImage, CurrentViewData.NPCFaceOffset, CurrentViewData.NPCFaceScale);
+	ApplyFaceTransform(PlayerFaceImage, CurrentViewData.PlayerFaceOffset, CurrentViewData.PlayerFaceScale);
 	SetStandingEmphasis(CurrentViewData.SpeakerSide);
 	SetBubbleType(CurrentViewData.BubbleType);
 	SetTailMode(CurrentViewData.TailMode);
@@ -126,24 +128,24 @@ void UAPStoryDialogueWidget::SetStandingEmphasis(const EAPStorySpeakerSide Activ
 {
 	CurrentViewData.SpeakerSide = ActiveSpeaker;
 
-	const float NPCOpacity = ActiveSpeaker == EAPStorySpeakerSide::NPC ? ActiveStandingOpacity : InactiveStandingOpacity;
-	const float PlayerOpacity = ActiveSpeaker == EAPStorySpeakerSide::Player ? ActiveStandingOpacity : InactiveStandingOpacity;
+	const float NPCBrightness = ActiveSpeaker == EAPStorySpeakerSide::NPC ? ActiveStandingBrightness : InactiveStandingBrightness;
+	const float PlayerBrightness = ActiveSpeaker == EAPStorySpeakerSide::Player ? ActiveStandingBrightness : InactiveStandingBrightness;
 
 	if (IsValid(NPCBodyImage))
 	{
-		NPCBodyImage->SetRenderOpacity(NPCOpacity);
+		NPCBodyImage->SetColorAndOpacity(FLinearColor(NPCBrightness, NPCBrightness, NPCBrightness, 1.0f));
 	}
 	if (IsValid(NPCFaceImage))
 	{
-		NPCFaceImage->SetRenderOpacity(NPCOpacity);
+		NPCFaceImage->SetColorAndOpacity(FLinearColor(NPCBrightness, NPCBrightness, NPCBrightness, 1.0f));
 	}
 	if (IsValid(PlayerBodyImage))
 	{
-		PlayerBodyImage->SetRenderOpacity(PlayerOpacity);
+		PlayerBodyImage->SetColorAndOpacity(FLinearColor(PlayerBrightness, PlayerBrightness, PlayerBrightness, 1.0f));
 	}
 	if (IsValid(PlayerFaceImage))
 	{
-		PlayerFaceImage->SetRenderOpacity(PlayerOpacity);
+		PlayerFaceImage->SetColorAndOpacity(FLinearColor(PlayerBrightness, PlayerBrightness, PlayerBrightness, 1.0f));
 	}
 }
 
@@ -158,4 +160,16 @@ void UAPStoryDialogueWidget::SetImageTexture(UImage* Image, UTexture2D* Texture)
 	{
 		Image->SetBrushFromTexture(Texture, true);
 	}
+}
+
+void UAPStoryDialogueWidget::ApplyFaceTransform(UImage* FaceImage, const FVector2D& FaceOffset, const float FaceScale) const
+{
+	if (!IsValid(FaceImage))
+	{
+		return;
+	}
+
+	FaceImage->SetRenderTranslation(FaceOffset);
+	const float ClampedFaceScale = FMath::Max(FaceScale, 0.01f);
+	FaceImage->SetRenderScale(FVector2D(ClampedFaceScale, ClampedFaceScale));
 }

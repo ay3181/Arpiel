@@ -4,9 +4,12 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "Engine/DataTable.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
-#include "Arpiel/Item/APItemTypes.h" // EAPEquipmentSlot
+#include "Arpiel/Item/APItemTypes.h" // EAPEquipmentSlot, EAPCharacterClass, EAPWeaponType, EAPEquipmentAttackType
 #include "APProgression.generated.h"
+
+class UAPItemDataAsset;
 
 /** Linear level curve (no promotion steps): Value(Level) = BaseValue + GrowthPerLevel * (Level - 1). */
 USTRUCT(BlueprintType)
@@ -52,10 +55,20 @@ enum class EAPEnemyToughness : uint8
 UENUM(BlueprintType)
 enum class EAPEquipmentTier : uint8
 {
-	Basic        UMETA(DisplayName = "초급"),
+	Basic        UMETA(DisplayName = "하급"),
 	Intermediate UMETA(DisplayName = "중급"),
 	Advanced     UMETA(DisplayName = "상급"),
 	Master       UMETA(DisplayName = "최상급")
+};
+
+/** Enhancement material grade. A gem can only advance the matching enhancement range. */
+UENUM(BlueprintType)
+enum class EAPEnhancementGemGrade : uint8
+{
+	Lower    UMETA(DisplayName = "하급 보석"),
+	Middle   UMETA(DisplayName = "중급 보석"),
+	Upper    UMETA(DisplayName = "상급 보석"),
+	Supreme  UMETA(DisplayName = "최상급 보석")
 };
 
 /**
@@ -110,11 +123,23 @@ struct ARPIEL_API FAPRegionData
 	float QuestLevels = 10.0f;
 
 	/**
-	 * Combat power of a full 6-piece set at the 1.0 reference tier. Each tier multiplies this
-	 * (see EquipmentTierMultipliers). Region N+1's lowest tier must stay above region N's highest.
+	 * Combat power of a full 6-piece +0 set. Equipment belongs to a region; its grade is derived
+	 * solely from its 0~12 enhancement level.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Region", meta = (ClampMin = "0.0"))
 	float GearPower = 5500.0f;
+
+	/** MaxMana of a full 6-piece +0 set (= 15% of base MaxMana at the region's middle level). Not part of combat power. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Region", meta = (ClampMin = "0.0"))
+	float GearMaxMana = 287.0f;
+
+	/** CriticalChance (%) of this region's +0 accessory. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Region", meta = (ClampMin = "0.0"))
+	float AccessoryCriticalChance = 2.0f;
+
+	/** CriticalDamage (%) of this region's +0 weapon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Region", meta = (ClampMin = "0.0"))
+	float WeaponCriticalDamage = 6.0f;
 };
 
 /** Stats of one equipment piece. */
@@ -123,11 +148,19 @@ struct ARPIEL_API FAPEquipmentStats
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float Attack = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float PhysicalAttack = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float MagicAttack = 0.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float MaxHealth = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float MaxMana = 0.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float Defense = 0.0f;
-	/** Combat power this piece adds (for tooltips / comparison). */
+	/** Added CriticalChance in percent points (2.0 = +2%). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float CriticalChance = 0.0f;
+	/** Added CriticalDamage in percent points (6.0 = 150% -> 156%). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float CriticalDamage = 0.0f;
+	/** Combat power this piece adds, crit-neutral (for tooltips / comparison). Uses the larger attack value. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment") float CombatPower = 0.0f;
+
+	float GetAttack() const { return FMath::Max(PhysicalAttack, MagicAttack); }
 };
 
 /**
@@ -152,6 +185,14 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Player", meta = (ClampMin = "1"))
 	int32 PlayerMaxLevel = 60;
+
+	/** Base CriticalChance (%) before equipment. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Player", meta = (ClampMin = "0.0", ClampMax = "100.0"))
+	float PlayerBaseCriticalChance = 5.0f;
+
+	/** Base CriticalDamage (%) before equipment. 150 = crits deal x1.5. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Player", meta = (ClampMin = "100.0"))
+	float PlayerBaseCriticalDamage = 150.0f;
 
 	// ---------------- Experience ----------------
 	/** EXP needed for Lv -> Lv+1 = Round(ExperienceBase + ExperienceCoefficient * Lv ^ ExperienceExponent). */
@@ -183,18 +224,40 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat Power", meta = (ClampMin = "0.0"))
 	float DefenseWeight = 8.0f;
 
-	/** Expected (average) combat power per level. Enemy stats are balanced against this player. */
+	/** Legacy combat-power reference for UI comparisons. Enemy stats use region-appropriate equipment instead. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat Power", meta = (ClampMin = "0.0"))
 	float ExpectedCombatPowerPerLevel = 1000.0f;
+
+	/** Player damage is expressed in satisfying, larger combat-text units without changing the intended hit count. Enemy HP uses the same multiplier. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "1.0"))
+	float PlayerDamageNumberMultiplier = 10.0f;
+
+	/** Random integer added after every player damage calculation. Default 5 produces a final -5~+5 spread. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "0"))
+	int32 PlayerDamageFlatVariance = 5;
 
 	// ---------------- Equipment ----------------
 	/** Share of a full set's combat power per slot, in EAPEquipmentSlot order: Weapon, Head, UpperBody, LowerBody, Shoes, Accessory (should sum to 1). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Equipment", EditFixedSize)
 	TArray<float> EquipmentSlotWeights;
 
-	/** Multiplier on Region.GearPower per tier: Basic, Intermediate, Advanced, Master. */
+	/** Share of a full set's MaxMana per slot, same order as EquipmentSlotWeights (should sum to 1). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Equipment", EditFixedSize)
-	TArray<float> EquipmentTierMultipliers;
+	TArray<float> EquipmentSlotManaWeights;
+
+	/**
+	 * Optional DataTable using FAPEquipmentEnhancementRow (Reference/ItemDataTables/DT_EquipmentEnhancement.csv).
+	 * When assigned it is the source of truth for stat multiplier / gem grade / gem count per enhancement level.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Equipment", meta = (RequiredAssetDataTags = "RowStructure=/Script/Arpiel.APEquipmentEnhancementRow"))
+	TSoftObjectPtr<UDataTable> EquipmentEnhancementTable;
+
+	/**
+	 * Fallback stat multiplier for +0..+12 when no EquipmentEnhancementTable is assigned (index = enhancement level).
+	 * Jumps at +3/+6/+9 (tier up). +10 = 1.25 so region N +10 equals region N+1 +0 (GearPower rises 25% per region).
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Equipment", EditFixedSize)
+	TArray<float> EquipmentEnhancementMultipliers;
 
 	/** Armor slots (Head/UpperBody/LowerBody/Shoes): share of their combat power given as HP (rest is DEF). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Equipment", meta = (ClampMin = "0.0", ClampMax = "1.0"))
@@ -262,7 +325,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RPG|Stats")
 	static void GetPlayerBaseStats(int32 InLevel, float& OutAttack, float& OutMaxHealth, float& OutDefense, float& OutMaxMana);
 
-	/** Stats of the "average" player at a level: base + gear so that combat power ~= Level * ExpectedCombatPowerPerLevel. */
+	/** Stats of an on-pace player: base stats plus the region-appropriate enhanced equipment set. */
 	UFUNCTION(BlueprintPure, Category = "RPG|Stats")
 	static void GetExpectedPlayerStats(int32 InLevel, float& OutAttack, float& OutMaxHealth, float& OutDefense);
 
@@ -270,9 +333,57 @@ public:
 	static float CalculateCombatPower(float Attack, float MaxHealth, float Defense, float CritChance = 5.0f, float CritDamage = 150.0f);
 
 	// ---------------- Equipment ----------------
-	/** Stats of one piece for a region (0-based index) / tier / slot. */
+	/**
+	 * Formula stats of one piece for a region (0-based index) / enhancement level (0~12) / slot.
+	 * AccessoryAttackType decides whether an accessory's attack goes to Physical or Magic (weapons always give both).
+	 * Used for the expected player (enemy tuning) and for items without an equipment DataTable row.
+	 */
 	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
-	static FAPEquipmentStats GetEquipmentStats(int32 RegionIndex, EAPEquipmentTier Tier, EAPEquipmentSlot Slot);
+	static FAPEquipmentStats GetEquipmentStats(int32 RegionIndex, int32 EnhancementLevel, EAPEquipmentSlot Slot, EAPEquipmentAttackType AccessoryAttackType = EAPEquipmentAttackType::Physical);
+
+	/** Actual stats of an item: its FAPEquipmentItemRow (+0 values) x enhancement multiplier. Falls back to GetEquipmentStats when the item has no row. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static FAPEquipmentStats GetItemEquipmentStats(const UAPItemDataAsset* Item, int32 EnhancementLevel);
+
+	/** Scales +0 stats to an enhancement level (ints floored, crit rounded to 0.1). */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static FAPEquipmentStats ScaleEquipmentStats(const FAPEquipmentStats& BaseStats, int32 EnhancementLevel);
+
+	/** Stat multiplier at an enhancement level (1.0 at +0). Reads EquipmentEnhancementTable if assigned. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static float GetEquipmentEnhancementMultiplier(int32 EnhancementLevel);
+
+	/** Number of gems consumed to go from EnhancementLevel to EnhancementLevel + 1. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static int32 GetRequiredGemCount(int32 EnhancementLevel);
+
+	// ---------------- Classes ----------------
+	/** Mage = Ruler, Ninja = Shuriken, Healer = Syringe, Summoner = Lantern. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Class")
+	static EAPWeaponType GetWeaponTypeForClass(EAPCharacterClass CharacterClass);
+
+	/** Ninja / Healer = Physical, Mage / Summoner = Magic, None = Both. Basic attacks use this attribute. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Class")
+	static EAPEquipmentAttackType GetPrimaryAttackTypeForClass(EAPCharacterClass CharacterClass);
+
+	/** True when the class may equip the weapon type. WeaponType None or class None is always allowed. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Class")
+	static bool CanClassUseWeapon(EAPCharacterClass CharacterClass, EAPWeaponType WeaponType);
+
+	/** The displayed equipment grade: 하급 +0~2, 중급 +3~5, 상급 +6~8, 최상급 +9~12. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static EAPEquipmentTier GetEquipmentTierForEnhancementLevel(int32 EnhancementLevel);
+
+	/** The only gem grade permitted to advance from the supplied level. The gem grade matches the resulting enhancement range. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static EAPEnhancementGemGrade GetRequiredGemGrade(int32 EnhancementLevel);
+
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static bool CanEnhanceEquipment(int32 EnhancementLevel);
+
+	/** Produces names such as "최상급 숲의 스태프" from an item's base display name and current enhancement level. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Equipment")
+	static FText GetEnhancedEquipmentDisplayName(const FText& BaseItemName, int32 RegionIndex, int32 EnhancementLevel);
 
 	// ---------------- Combat ----------------
 	/** ZZZ-style defense constant K: damage taken = Raw * K / (K + DEF). (Lv1 ~50, Lv10 ~94, Lv30 ~281, Lv60 ~794) */
@@ -290,6 +401,10 @@ public:
 	/** One hit before defense: Attack * MultiplierPercent / 100, then crit roll (CritDamage 150 = x1.5). */
 	UFUNCTION(BlueprintCallable, Category = "RPG|Combat")
 	static float RollHitDamage(float Attack, float MultiplierPercent, float CritChance, float CritDamage, bool& bOutCritical);
+
+	/** Converts player attack into combat-text damage. Enemy health uses PlayerDamageNumberMultiplier too, preserving intended time-to-kill. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Combat")
+	static float GetPlayerDamageNumberMultiplier();
 
 	/** Recommended mana cost (% of base MaxMana) for a skill's TOTAL multiplier: 2 + 2 * Multiplier/100. */
 	UFUNCTION(BlueprintPure, Category = "RPG|Combat")

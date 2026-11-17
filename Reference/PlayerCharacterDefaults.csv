@@ -1,0 +1,5 @@
+---,ModelName,CharacterClass,PrimaryAttackType,InitialHealth,InitialMana,InitialPhysicalAttack,InitialMagicAttack,InitialDefense,Portrait,SkeletalMesh,AnimationBlueprint
+Miyu,Miyu,Mage,Magic,600,550,60,126,46,,,
+Momomi,Momomi,Ninja,Physical,576,475,132,60,44,,,
+Youichi,Youichi,Healer,Physical,736,525,108,60,56,,,
+Shota,Shota,Summoner,Magic,608,575,60,123,47,,,

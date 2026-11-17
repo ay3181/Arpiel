@@ -26,7 +26,7 @@ public:
 	 * that moment.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Projectile")
-	void LaunchInDirection(const FVector& WorldDirection, float InDamage);
+	void LaunchInDirection(const FVector& WorldDirection, float InDamage, bool bInIsCritical = false);
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile")
@@ -51,6 +51,9 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Projectile|Damage")
 	float Damage = 0.0f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Projectile|Damage")
+	bool bIsCritical = false;
 
 	/** Implement in a Blueprint child to spawn the impact Niagara/SFX. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Projectile|Effects")

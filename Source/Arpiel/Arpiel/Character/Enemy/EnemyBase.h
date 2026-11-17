@@ -7,6 +7,7 @@
 
 class UAnimMontage;
 class UAPEnemyNameplateComponent;
+class UAPDamageNumberComponent;
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEnemyHealthChanged, float /* NewHealth */, float /* NewMaxHealth */);
 
@@ -99,6 +100,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|UI")
 	TObjectPtr<UAPEnemyNameplateComponent> EnemyNameplateComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|UI")
+	TObjectPtr<UAPDamageNumberComponent> DamageNumberComponent;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats")
 	EAPEnemyRank EnemyRank = EAPEnemyRank::Normal;

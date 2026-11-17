@@ -6,6 +6,7 @@
 #include "APEquipmentComponent.generated.h"
 
 class UAPInventoryComponent;
+class UAPItemDataAsset;
 
 /** Equipment state. Accessory capacity is configurable and can be increased at runtime. */
 UCLASS(ClassGroup = (RPG), BlueprintType, meta = (BlueprintSpawnableComponent))
@@ -19,9 +20,13 @@ public:
 	/** Increasing preserves equipped accessories; decreasing fails if it would discard one. */
 	UFUNCTION(BlueprintCallable, Category = "Equipment") bool SetAccessorySlotCount(int32 NewSlotCount);
 	UFUNCTION(BlueprintPure, Category = "Equipment") FAPItemSlot GetEquippedItem(EAPEquipmentSlot Slot, int32 AccessoryIndex = 0) const;
-	/** Equips an item in an equipment-tab slot. Equip slots replace the old item back into inventory. */
+	/** True when the owning player's class may wear the item (class-exclusive weapons). Use it to grey out items in the UI. */
+	UFUNCTION(BlueprintPure, Category = "Equipment") bool CanEquipItem(const UAPItemDataAsset* Item) const;
+	/** Equips an item in an equipment-tab slot. Equip slots replace the old item back into inventory. Fails for another class's weapon. */
 	UFUNCTION(BlueprintCallable, Category = "Equipment") bool EquipFromInventory(int32 InventorySlotIndex, int32 AccessoryIndex = 0);
 	UFUNCTION(BlueprintCallable, Category = "Equipment") bool Unequip(EAPEquipmentSlot Slot, int32 AccessoryIndex = 0);
+	/** Guaranteed enhancement for an equipped item. One gem of the grade matching the resulting range is consumed. */
+	UFUNCTION(BlueprintCallable, Category = "Equipment|Enhancement") bool EnhanceEquipped(EAPEquipmentSlot Slot, int32 AccessoryIndex = 0);
 	/** Complete equipment snapshot used by UAPGameInstance while changing maps. */
 	void GetAllEquippedItems(FAPItemSlot& OutWeapon, FAPItemSlot& OutHead, FAPItemSlot& OutUpperBody, FAPItemSlot& OutLowerBody, FAPItemSlot& OutShoes, TArray<FAPItemSlot>& OutAccessories) const;
 	/** Restores the exact equipped state without moving items through inventory. */

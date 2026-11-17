@@ -6,6 +6,9 @@
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Item/APEquipmentComponent.h"
 #include "Arpiel/Item/APInventoryComponent.h"
+#include "Arpiel/Item/APQuickslotComponent.h"
+#include "Arpiel/Item/APItemDataAsset.h"
+#include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
@@ -20,9 +23,15 @@ AAPPlayerState::AAPPlayerState()
 	Attributes = CreateDefaultSubobject<UAPAttributeSet>(TEXT("Attributes"));
 	Inventory = CreateDefaultSubobject<UAPInventoryComponent>(TEXT("Inventory"));
 	Equipment = CreateDefaultSubobject<UAPEquipmentComponent>(TEXT("Equipment"));
+	Quickslots = CreateDefaultSubobject<UAPQuickslotComponent>(TEXT("Quickslots"));
 
 }
-void AAPPlayerState::BeginPlay() { Super::BeginPlay(); InitializeAbilitySystem(GetPawn()); }
+void AAPPlayerState::BeginPlay()
+{
+	Super::BeginPlay();
+	if (Equipment) Equipment->OnEquipmentChanged.AddUObject(this, &AAPPlayerState::HandleEquipmentChanged);
+	InitializeAbilitySystem(GetPawn());
+}
 void AAPPlayerState::Tick(float DeltaTime) { Super::Tick(DeltaTime); UpdateCombatState(); UpdateTownRegeneration(DeltaTime); UpdateManaRegeneration(DeltaTime); }
 UAbilitySystemComponent* AAPPlayerState::GetAbilitySystemComponent() const { return AbilitySystemComponent; }
 void AAPPlayerState::InitializeAbilitySystem(AActor* AvatarActor)
@@ -54,6 +63,17 @@ void AAPPlayerState::SetPersistentProgress(int32 InGold, int32 InUnspentStatPoin
 	Gold = FMath::Max(0, InGold);
 	UnspentStatPoints = FMath::Max(0, InUnspentStatPoints);
 	SkillPoints = FMath::Max(0, InSkillPoints);
+	OnGoldChanged.Broadcast(Gold);
+}
+void AAPPlayerState::AddGold(int32 Amount)
+{
+	const int32 PreviousGold = Gold;
+	Gold = FMath::Max(0, Gold + Amount);
+	if (Gold != PreviousGold) OnGoldChanged.Broadcast(Gold);
+}
+void AAPPlayerState::SetCharacterClass(EAPCharacterClass NewClass)
+{
+	CharacterClass = NewClass;
 }
 int32 AAPPlayerState::GetMaxLevel() const { return GetDefault<UAPProgressionSettings>()->PlayerMaxLevel; }
 int32 AAPPlayerState::GetCharacterLevel() const { return Attributes ? FMath::Max(1, FMath::RoundToInt(Attributes->GetLevel())) : 1; }
@@ -111,24 +131,63 @@ void AAPPlayerState::ApplyLevelStats(bool bRefillHealth)
 	const int32 CurrentLevel = FMath::Clamp(FMath::RoundToInt(Attributes->GetLevel()), 1, GetMaxLevel());
 	float BaseAttack = 0.0f, BaseMaxHealth = 0.0f, BaseDefense = 0.0f, BaseMaxMana = 0.0f;
 	UAPProgressionLibrary::GetPlayerBaseStats(CurrentLevel, BaseAttack, BaseMaxHealth, BaseDefense, BaseMaxMana);
+	// Character identity: every level keeps the same ratio to the shared curve as the character's Lv1 stats.
+	float HealthScale = 1.0f, ManaScale = 1.0f, PhysicalScale = 1.0f, MagicScale = 1.0f, DefenseScale = 1.0f;
+	GetCharacterStatMultipliers(HealthScale, ManaScale, PhysicalScale, MagicScale, DefenseScale);
+	const float BasePhysicalAttack = FMath::FloorToFloat(BaseAttack * PhysicalScale);
+	const float BaseMagicAttack = FMath::FloorToFloat(BaseAttack * MagicScale);
+	BaseMaxHealth = FMath::FloorToFloat(BaseMaxHealth * HealthScale);
+	BaseMaxMana = FMath::FloorToFloat(BaseMaxMana * ManaScale);
+	BaseDefense = FMath::FloorToFloat(BaseDefense * DefenseScale);
+	// Every equipped piece: its DataTable row (+0) x enhancement multiplier. Weapons add to both attacks, accessories to one.
+	FAPEquipmentStats Gear;
+	if (Equipment)
+	{
+		FAPItemSlot Weapon, Head, UpperBody, LowerBody, Shoes;
+		TArray<FAPItemSlot> Accessories;
+		Equipment->GetAllEquippedItems(Weapon, Head, UpperBody, LowerBody, Shoes, Accessories);
+		auto AddEquipmentStats = [&Gear](const FAPItemSlot& ItemSlot)
+		{
+			if (ItemSlot.IsEmpty() || !ItemSlot.Item || !ItemSlot.Item->IsEquipment()) return;
+			const FAPEquipmentStats Stats = UAPProgressionLibrary::GetItemEquipmentStats(ItemSlot.Item, ItemSlot.EnhancementLevel);
+			Gear.PhysicalAttack += Stats.PhysicalAttack;
+			Gear.MagicAttack += Stats.MagicAttack;
+			Gear.MaxHealth += Stats.MaxHealth;
+			Gear.MaxMana += Stats.MaxMana;
+			Gear.Defense += Stats.Defense;
+			Gear.CriticalChance += Stats.CriticalChance;
+			Gear.CriticalDamage += Stats.CriticalDamage;
+		};
+		AddEquipmentStats(Weapon); AddEquipmentStats(Head); AddEquipmentStats(UpperBody); AddEquipmentStats(LowerBody); AddEquipmentStats(Shoes);
+		for (const FAPItemSlot& Accessory : Accessories) AddEquipmentStats(Accessory);
+	}
+	const UAPProgressionSettings* Settings = GetDefault<UAPProgressionSettings>();
 	const float OldMaxHealth = FMath::Max(1.0f, Attributes->GetMaxHealth());
 	const float HealthRatio = FMath::Clamp(Attributes->GetHealth() / OldMaxHealth, 0.0f, 1.0f);
 	const float ManaRatio = FMath::Clamp(Attributes->GetMana() / FMath::Max(1.0f, Attributes->GetMaxMana()), 0.0f, 1.0f);
-	const float NewMaxMana = FMath::Max(1.0f, BaseMaxMana);
+	// Skill costs use the shared-curve MaxMana (GetBaseMaxMana), so character MP ratio and equipment MaxMana = more casts.
+	const float NewMaxMana = FMath::Max(1.0f, BaseMaxMana + Gear.MaxMana);
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMaxManaAttribute(), NewMaxMana);
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaRegenerationAttribute(), NewMaxMana * ManaRegenPercentPerSecond);
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), bRefillHealth ? Attributes->GetMaxMana() : Attributes->GetMaxMana() * ManaRatio);
 
-	const float NewMaxHealth = FMath::Max(1.0f, BaseMaxHealth);
+	const float NewMaxHealth = FMath::Max(1.0f, BaseMaxHealth + Gear.MaxHealth);
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMaxHealthAttribute(), NewMaxHealth);
-	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetPhysicalAttackAttribute(), BaseAttack);
-	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMagicAttackAttribute(), BaseAttack);
-	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetDefenseAttribute(), BaseDefense);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetPhysicalAttackAttribute(), BasePhysicalAttack + Gear.PhysicalAttack);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetMagicAttackAttribute(), BaseMagicAttack + Gear.MagicAttack);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetDefenseAttribute(), BaseDefense + Gear.Defense);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetCriticalChanceAttribute(), Settings->PlayerBaseCriticalChance + Gear.CriticalChance);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetCriticalDamageAttribute(), Settings->PlayerBaseCriticalDamage + Gear.CriticalDamage);
 	// MaxHealth first so the Health clamp in PreAttributeChange uses the new maximum.
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetHealthAttribute(), bRefillHealth ? Attributes->GetMaxHealth() : Attributes->GetMaxHealth() * HealthRatio);
 	// EXP needed for the next level (at the cap this keeps the last value; GainExperience stops adding EXP).
 	const int32 ExperienceLevel = FMath::Min(CurrentLevel, FMath::Max(1, GetMaxLevel() - 1));
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetExperienceToNextLevelAttribute(), static_cast<float>(UAPProgressionLibrary::GetRequiredExperience(ExperienceLevel)));
+}
+void AAPPlayerState::HandleEquipmentChanged()
+{
+	// Keep the current HP percentage when changing a piece; max stats update immediately.
+	ApplyLevelStats(false);
 }
 void AAPPlayerState::UpdateTownRegeneration(float DeltaTime)
 {
@@ -145,6 +204,21 @@ void AAPPlayerState::UpdateManaRegeneration(float DeltaTime)
 	ManaRegenerationElapsed += DeltaTime;
 	constexpr float Step = 0.25f; // apply in small steps instead of every frame
 	while (ManaRegenerationElapsed >= Step) { ManaRegenerationElapsed -= Step; RestoreMana(Attributes->GetManaRegeneration() * Step); }
+}
+void AAPPlayerState::GetCharacterStatMultipliers(float& OutHealth, float& OutMana, float& OutPhysicalAttack, float& OutMagicAttack, float& OutDefense) const
+{
+	OutHealth = OutMana = OutPhysicalAttack = OutMagicAttack = OutDefense = 1.0f;
+	const UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>();
+	FPlayerCharacterDataRow CharacterData;
+	if (!GameInstance || !GameInstance->GetSelectedPlayerCharacterData(CharacterData)) return;
+	float Attack = 0.0f, MaxHealth = 0.0f, Defense = 0.0f, MaxMana = 0.0f;
+	UAPProgressionLibrary::GetPlayerBaseStats(1, Attack, MaxHealth, Defense, MaxMana);
+	auto Ratio = [](float CharacterValue, float CurveValue) { return CurveValue > 0.0f ? FMath::Max(0.0f, CharacterValue) / CurveValue : 1.0f; };
+	OutHealth = Ratio(CharacterData.InitialHealth, MaxHealth);
+	OutMana = Ratio(CharacterData.InitialMana, MaxMana);
+	OutPhysicalAttack = Ratio(CharacterData.InitialPhysicalAttack, Attack);
+	OutMagicAttack = Ratio(CharacterData.InitialMagicAttack, Attack);
+	OutDefense = Ratio(CharacterData.InitialDefense, Defense);
 }
 float AAPPlayerState::GetBaseMaxMana() const
 {
@@ -209,13 +283,25 @@ float AAPPlayerState::ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCri
 	const float RawDamage = RollSkillHitDamage(SkillId, bOutCritical);
 	if (RawDamage <= 0.0f) return 0.0f;
 	// The controller is passed as instigator so enemies credit EXP to this player on kill.
-	return UGameplayStatics::ApplyDamage(Target, RawDamage, GetPlayerController(), GetPawn(), nullptr);
+	const float FinalDamage = UGameplayStatics::ApplyDamage(Target, RawDamage, GetPlayerController(), GetPawn(), nullptr);
+	if (UAPDamageNumberComponent* DamageNumberComponent = Target->FindComponentByClass<UAPDamageNumberComponent>())
+	{
+		DamageNumberComponent->ShowDamage(FinalDamage, bOutCritical);
+	}
+	return FinalDamage;
 }
 float AAPPlayerState::RollBasicAttackDamage(bool& bOutCritical) const
 {
 	bOutCritical = false;
 	if (!Attributes) return 0.0f;
-	return UAPProgressionLibrary::RollHitDamage(Attributes->GetPhysicalAttack(), 100.0f, Attributes->GetCriticalChance(), Attributes->GetCriticalDamage(), bOutCritical);
+	float Attack = FMath::Max(Attributes->GetPhysicalAttack(), Attributes->GetMagicAttack());
+	switch (UAPProgressionLibrary::GetPrimaryAttackTypeForClass(CharacterClass))
+	{
+	case EAPEquipmentAttackType::Physical: Attack = Attributes->GetPhysicalAttack(); break;
+	case EAPEquipmentAttackType::Magic:    Attack = Attributes->GetMagicAttack(); break;
+	default: break;
+	}
+	return UAPProgressionLibrary::RollHitDamage(Attack, 100.0f, Attributes->GetCriticalChance(), Attributes->GetCriticalDamage(), bOutCritical);
 }
 void AAPPlayerState::UpdateCombatState()
 {

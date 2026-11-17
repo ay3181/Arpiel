@@ -1,3 +1,3 @@
-Name,DisplayName,DefaultSide,BodyTexture,DefaultExpressionId,FaceNormal,FaceHappy,FaceThink,FaceAngry,FaceSad
-Player,"아리",Right,,Normal,,,,,
-NPC_Luna,"루나",Left,,Normal,,,,,
+Name,DisplayName,DefaultSide,BodyTexture,FaceOffsetX,FaceOffsetY,FaceScale,DefaultExpressionId,FaceNormal,FaceHappy,FaceThink,FaceAngry,FaceSad
+Player,"아리",Right,,0,0,1.0,Normal,,,,,
+NPC_Luna,"루나",Left,,0,0,1.0,Normal,,,,,

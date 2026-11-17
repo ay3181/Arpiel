@@ -4,14 +4,25 @@
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Item/APEquipmentComponent.h"
+#include "Arpiel/Item/APQuickslotComponent.h"
 #include "Arpiel/Item/APInventoryComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CoreDelegates.h"
 
+namespace APPlayerName
+{
+	const FString DefaultFamilyName(TEXT("타마데"));
+	const FString DefaultGivenName(TEXT("치유"));
+}
+
 void UAPGameInstance::Init()
 {
 	Super::Init();
+	if (!SelectedPlayerCharacterData.DataTable && DefaultPlayerCharacterData.DataTable)
+	{
+		SelectedPlayerCharacterData = DefaultPlayerCharacterData;
+	}
 	PreLoadMapHandle = FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UAPGameInstance::HandlePreLoadMap);
 }
 
@@ -19,6 +30,86 @@ void UAPGameInstance::Shutdown()
 {
 	if (PreLoadMapHandle.IsValid()) FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadMapHandle);
 	Super::Shutdown();
+}
+
+void UAPGameInstance::SetPlayerName(const FString& InFamilyName, const FString& InGivenName)
+{
+	PlayerFamilyName = InFamilyName.TrimStartAndEnd();
+	PlayerGivenName = InGivenName.TrimStartAndEnd();
+	if (PlayerFamilyName.IsEmpty()) PlayerFamilyName = APPlayerName::DefaultFamilyName;
+	if (PlayerGivenName.IsEmpty()) PlayerGivenName = APPlayerName::DefaultGivenName;
+	OnPlayerProfileChanged.Broadcast();
+}
+
+FText UAPGameInstance::GetPlayerFamilyName() const
+{
+	return FText::FromString(PlayerFamilyName);
+}
+
+FText UAPGameInstance::GetPlayerGivenName() const
+{
+	return FText::FromString(PlayerGivenName);
+}
+
+FText UAPGameInstance::GetPlayerFullName() const
+{
+	FFormatNamedArguments Arguments;
+	Arguments.Add(TEXT("FamilyName"), GetPlayerFamilyName());
+	Arguments.Add(TEXT("GivenName"), GetPlayerGivenName());
+	return FText::Format(NSLOCTEXT("PlayerName", "FullName", "{FamilyName} {GivenName}"), Arguments);
+}
+
+void UAPGameInstance::SetPlayerGuildName(const FString& InGuildName)
+{
+	PlayerGuildName = InGuildName.TrimStartAndEnd();
+	if (PlayerGuildName.IsEmpty()) PlayerGuildName = TEXT("무소속");
+	OnPlayerProfileChanged.Broadcast();
+}
+
+FText UAPGameInstance::GetPlayerGuildName() const
+{
+	return FText::FromString(PlayerGuildName);
+}
+
+void UAPGameInstance::SetSelectedPlayerCharacterData(FDataTableRowHandle InCharacterData)
+{
+	SelectedPlayerCharacterData = InCharacterData;
+	OnPlayerProfileChanged.Broadcast();
+}
+
+bool UAPGameInstance::GetSelectedPlayerCharacterData(FPlayerCharacterDataRow& OutCharacterData) const
+{
+	if (const FPlayerCharacterDataRow* CharacterData = SelectedPlayerCharacterData.GetRow<FPlayerCharacterDataRow>(TEXT("UAPGameInstance::GetSelectedPlayerCharacterData")))
+	{
+		OutCharacterData = *CharacterData;
+		return true;
+	}
+	return false;
+}
+
+UTexture2D* UAPGameInstance::GetPlayerPortrait() const
+{
+	FPlayerCharacterDataRow CharacterData;
+	return GetSelectedPlayerCharacterData(CharacterData) ? CharacterData.Portrait.LoadSynchronous() : nullptr;
+}
+
+FText UAPGameInstance::FormatPlayerNameTokens(const UObject* WorldContextObject, const FText& TemplateText)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	const UAPGameInstance* GameInstance = World ? World->GetGameInstance<UAPGameInstance>() : nullptr;
+	const FText FamilyName = GameInstance ? GameInstance->GetPlayerFamilyName() : FText::FromString(APPlayerName::DefaultFamilyName);
+	const FText GivenName = GameInstance ? GameInstance->GetPlayerGivenName() : FText::FromString(APPlayerName::DefaultGivenName);
+	FFormatNamedArguments FullNameArguments;
+	FullNameArguments.Add(TEXT("FamilyName"), FamilyName);
+	FullNameArguments.Add(TEXT("GivenName"), GivenName);
+	const FText FullName = GameInstance ? GameInstance->GetPlayerFullName() : FText::Format(NSLOCTEXT("PlayerName", "FallbackFullName", "{FamilyName} {GivenName}"), FullNameArguments);
+
+	FFormatNamedArguments Arguments;
+	Arguments.Add(TEXT("PlayerFamilyName"), FamilyName);
+	Arguments.Add(TEXT("PlayerGivenName"), GivenName);
+	Arguments.Add(TEXT("PlayerFullName"), FullName);
+	Arguments.Add(TEXT("UserName"), FullName);
+	return FText::Format(TemplateText, Arguments);
 }
 
 void UAPGameInstance::HandlePreLoadMap(const FString& MapName)
@@ -46,11 +137,14 @@ void UAPGameInstance::CapturePlayerState(const AAPPlayerState* PlayerState)
 	PlayerSnapshot.CooldownReduction = Attributes->GetCooldownReduction(); PlayerSnapshot.LifeSteal = Attributes->GetLifeSteal(); PlayerSnapshot.MoveSpeed = Attributes->GetMoveSpeed();
 	PlayerSnapshot.DodgeChance = Attributes->GetDodgeChance(); PlayerSnapshot.ControlResistance = Attributes->GetControlResistance();
 	PlayerSnapshot.Gold = PlayerState->GetGold(); PlayerSnapshot.UnspentStatPoints = PlayerState->GetUnspentStatPoints(); PlayerSnapshot.SkillPoints = PlayerState->GetSkillPoints();
+	PlayerSnapshot.CharacterClass = PlayerState->GetCharacterClass();
 
 	if (const UAPInventoryComponent* Inventory = PlayerState->GetInventory())
-		Inventory->GetAllSlots(PlayerSnapshot.EquipmentInventory, PlayerSnapshot.ConsumableInventory, PlayerSnapshot.MaterialInventory, PlayerSnapshot.QuestInventory, PlayerSnapshot.MiscellaneousInventory);
+		Inventory->GetAllSlots(PlayerSnapshot.EquipmentInventory, PlayerSnapshot.ConsumableInventory, PlayerSnapshot.MaterialInventory, PlayerSnapshot.GrowthInventory, PlayerSnapshot.QuestInventory, PlayerSnapshot.MiscellaneousInventory);
 	if (const UAPEquipmentComponent* Equipment = PlayerState->GetEquipment())
 		Equipment->GetAllEquippedItems(PlayerSnapshot.Weapon, PlayerSnapshot.Head, PlayerSnapshot.UpperBody, PlayerSnapshot.LowerBody, PlayerSnapshot.Shoes, PlayerSnapshot.Accessories);
+	if (const UAPQuickslotComponent* Quickslots = PlayerState->GetQuickslots())
+		Quickslots->GetAssignedItems(PlayerSnapshot.QuickslotItems);
 
 	bRestorePending = true;
 }
@@ -82,11 +176,14 @@ void UAPGameInstance::RestorePlayerStateIfPending(AAPPlayerState* PlayerState)
 	AbilitySystem->SetNumericAttributeBase(UAPAttributeSet::GetHealthAttribute(), PlayerSnapshot.Health);
 	AbilitySystem->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), PlayerSnapshot.Mana);
 	PlayerState->SetPersistentProgress(PlayerSnapshot.Gold, PlayerSnapshot.UnspentStatPoints, PlayerSnapshot.SkillPoints);
+	PlayerState->SetCharacterClass(PlayerSnapshot.CharacterClass);
 
 	if (UAPInventoryComponent* Inventory = PlayerState->GetInventory())
-		Inventory->RestoreAllSlots(PlayerSnapshot.EquipmentInventory, PlayerSnapshot.ConsumableInventory, PlayerSnapshot.MaterialInventory, PlayerSnapshot.QuestInventory, PlayerSnapshot.MiscellaneousInventory);
+		Inventory->RestoreAllSlots(PlayerSnapshot.EquipmentInventory, PlayerSnapshot.ConsumableInventory, PlayerSnapshot.MaterialInventory, PlayerSnapshot.GrowthInventory, PlayerSnapshot.QuestInventory, PlayerSnapshot.MiscellaneousInventory);
 	if (UAPEquipmentComponent* Equipment = PlayerState->GetEquipment())
 		Equipment->RestoreAllEquippedItems(PlayerSnapshot.Weapon, PlayerSnapshot.Head, PlayerSnapshot.UpperBody, PlayerSnapshot.LowerBody, PlayerSnapshot.Shoes, PlayerSnapshot.Accessories);
+	if (UAPQuickslotComponent* Quickslots = PlayerState->GetQuickslots())
+		Quickslots->RestoreAssignedItems(PlayerSnapshot.QuickslotItems);
 
 	bRestorePending = false;
 }

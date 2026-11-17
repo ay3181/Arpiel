@@ -10,6 +10,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Arpiel/UI/GameScreen/Enemy/APEnemyNameplateComponent.h"
+#include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 
 AEnemyBase::AEnemyBase()
 {
@@ -18,11 +19,13 @@ AEnemyBase::AEnemyBase()
 	GetCapsuleComponent()->InitCapsuleSize(42.0f, 88.0f);
 	GetCapsuleComponent()->SetCollisionProfileName(TEXT("Pawn"));
 	GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
-	GetCharacterMovement()->bUseRVOAvoidance = true;
 
 	EnemyNameplateComponent = CreateDefaultSubobject<UAPEnemyNameplateComponent>(TEXT("EnemyNameplate"));
 	EnemyNameplateComponent->SetupAttachment(GetRootComponent());
 	EnemyNameplateComponent->SetRelativeLocation(FVector(0.0f, 0.0f, 120.0f));
+
+	DamageNumberComponent = CreateDefaultSubobject<UAPDamageNumberComponent>(TEXT("DamageNumber"));
+	DamageNumberComponent->SetupAttachment(GetRootComponent());
 
 	AIControllerClass = AAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
@@ -126,14 +129,15 @@ void AEnemyBase::ApplyRankStats()
 	const FAPEnemyRankStats& RankStats = Settings->GetEnemyRankStats(EnemyRank);
 	const float ToughnessMultiplier = Settings->GetToughnessHealthMultiplier(EnemyToughness);
 
-	// Balanced against the "expected" same-level player (base stats + region gear, CP ~= Level * 1000).
+	// Balanced against an on-pace same-level player (base stats + region-appropriate equipment).
 	float PlayerAttack = 0.0f, PlayerMaxHealth = 0.0f, PlayerDefense = 0.0f;
 	UAPProgressionLibrary::GetExpectedPlayerStats(EnemyLevel, PlayerAttack, PlayerMaxHealth, PlayerDefense);
 
 	Defense = FMath::FloorToFloat(UAPProgressionLibrary::GetDefenseLevelFactor(EnemyLevel) * RankStats.DefenseRatio * DefenseMultiplier);
 
 	// HP = hits * damage per player basic attack after this enemy's defense.
-	const float PlayerHitDamage = UAPProgressionLibrary::ApplyDefense(PlayerAttack, UAPProgressionLibrary::GetDefenseLevelFactor(EnemyLevel) * RankStats.DefenseRatio, EnemyLevel);
+	const float PlayerHitDamage = UAPProgressionLibrary::ApplyDefense(PlayerAttack, UAPProgressionLibrary::GetDefenseLevelFactor(EnemyLevel) * RankStats.DefenseRatio, EnemyLevel)
+		* UAPProgressionLibrary::GetPlayerDamageNumberMultiplier();
 	MaxHealth = FMath::Max(1.0f, FMath::FloorToFloat(RankStats.BasicHitsToKill * PlayerHitDamage * ToughnessMultiplier * HealthMultiplier));
 
 	// Attack is chosen so one basic hit removes HitPercentOfPlayerHealth % after the player's defense.

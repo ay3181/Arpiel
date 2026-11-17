@@ -57,11 +57,25 @@ struct FAPStoryDialogueViewData
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
 	TObjectPtr<UTexture2D> NPCFaceTexture = nullptr;
 
+	/** Per-character face placement relative to NPCFaceImage's WBP design position. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Face", meta = (MakeStructureDefaultValue = "0.0,0.0"))
+	FVector2D NPCFaceOffset = FVector2D::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Face", meta = (ClampMin = "0.01"))
+	float NPCFaceScale = 1.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
 	TObjectPtr<UTexture2D> PlayerBodyTexture = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
 	TObjectPtr<UTexture2D> PlayerFaceTexture = nullptr;
+
+	/** Per-character face placement relative to PlayerFaceImage's WBP design position. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Face", meta = (MakeStructureDefaultValue = "0.0,0.0"))
+	FVector2D PlayerFaceOffset = FVector2D::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Face", meta = (ClampMin = "0.01"))
+	float PlayerFaceScale = 1.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
 	EAPStorySpeakerSide SpeakerSide = EAPStorySpeakerSide::None;
@@ -178,11 +192,13 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> NextButton;
 
+	/** Multiplies RGB for the speaking character while keeping it fully opaque. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Story Dialogue|Appearance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float ActiveStandingOpacity = 1.0f;
+	float ActiveStandingBrightness = 1.0f;
 
+	/** Multiplies RGB (HSV value) for the non-speaking character; alpha always remains 1. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Story Dialogue|Appearance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float InactiveStandingOpacity = 0.5f;
+	float InactiveStandingBrightness = 0.5f;
 
 	/** Enable in WBP when tail rise/fall animations should control exactly when each image is hidden. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Story Dialogue|Animation")
@@ -193,6 +209,7 @@ private:
 	void HandleNextButtonClicked();
 
 	void SetImageTexture(UImage* Image, UTexture2D* Texture) const;
+	void ApplyFaceTransform(UImage* FaceImage, const FVector2D& FaceOffset, float FaceScale) const;
 
 	UPROPERTY(Transient)
 	FAPStoryDialogueViewData CurrentViewData;

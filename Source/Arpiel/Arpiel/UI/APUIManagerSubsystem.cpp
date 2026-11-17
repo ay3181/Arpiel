@@ -43,6 +43,20 @@ UAPUserWidget* UAPUIManagerSubsystem::PushWidget(TSubclassOf<UAPUserWidget> Widg
 	return Widget;
 }
 
+UAPUserWidget* UAPUIManagerSubsystem::ToggleWidget(TSubclassOf<UAPUserWidget> WidgetClass, const int32 ZOrder)
+{
+	if (!WidgetClass)
+	{
+		return nullptr;
+	}
+	if (UAPUserWidget* ExistingWidget = FindOpenWidget(WidgetClass))
+	{
+		RemoveWidgetFromStack(ExistingWidget, true);
+		return nullptr;
+	}
+	return PushWidget(WidgetClass, ZOrder);
+}
+
 bool UAPUIManagerSubsystem::RequestPopWidget()
 {
 	CleanInvalidWidgetsFromStack();
@@ -77,6 +91,22 @@ UAPUserWidget* UAPUIManagerSubsystem::GetTopWidget() const
 	for (int32 WidgetIndex = WidgetStack.Num() - 1; WidgetIndex >= 0; --WidgetIndex)
 	{
 		if (UAPUserWidget* Widget = WidgetStack[WidgetIndex].Get(); IsValid(Widget))
+		{
+			return Widget;
+		}
+	}
+	return nullptr;
+}
+
+UAPUserWidget* UAPUIManagerSubsystem::FindOpenWidget(TSubclassOf<UAPUserWidget> WidgetClass) const
+{
+	if (!WidgetClass)
+	{
+		return nullptr;
+	}
+	for (int32 WidgetIndex = WidgetStack.Num() - 1; WidgetIndex >= 0; --WidgetIndex)
+	{
+		if (UAPUserWidget* Widget = WidgetStack[WidgetIndex].Get(); IsValid(Widget) && Widget->IsA(WidgetClass) && Widget->IsInViewport())
 		{
 			return Widget;
 		}

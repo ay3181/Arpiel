@@ -5,6 +5,7 @@
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Gameplay/APSkillDamageType.h"
 #include "Arpiel/Object/AttackProjectile.h"
+#include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Animation/AnimInstance.h"
@@ -24,6 +25,8 @@ APlayerCharacter::APlayerCharacter()
 	GetCharacterMovement()->bOrientRotationToMovement = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 720.0f, 0.0f);
 	GetCharacterMovement()->MaxWalkSpeed = 500.0f;
+	DamageNumberComponent = CreateDefaultSubobject<UAPDamageNumberComponent>(TEXT("DamageNumber"));
+	DamageNumberComponent->SetupAttachment(GetRootComponent());
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(GetCapsuleComponent());
@@ -94,6 +97,7 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 	{
 		const AEnemyBase* AttackingEnemy = Cast<AEnemyBase>(DamageCauser);
 		const float FinalDamage = APPlayerState->ReceiveDamage(DamageAmount, AttackingEnemy ? AttackingEnemy->GetEnemyLevel() : 0);
+		DamageNumberComponent->ShowDamage(FinalDamage);
 		if (APPlayerState->IsDead())
 		{
 			bIsDead = true;
@@ -211,7 +215,7 @@ void APlayerCharacter::FireBasicAttackProjectile(const FVector& AimLocation, boo
 	{
 		// Basic attack = 100% PhysicalAttack, crit rolled per shot.
 		bool bCritical = false;
-		Projectile->LaunchInDirection(LaunchDirection, APPlayerState->RollBasicAttackDamage(bCritical));
+		Projectile->LaunchInDirection(LaunchDirection, APPlayerState->RollBasicAttackDamage(bCritical), bCritical);
 	}
 }
 

@@ -78,7 +78,7 @@ bool UAPQuickslotComponent::AssignFirstEmptyFromInventory(int32 ConsumableInvent
 	if (!Inventory) return false;
 	const FAPItemSlot Candidate = Inventory->GetSlot(EAPItemCategory::Consumable, ConsumableInventorySlotIndex);
 	if (Candidate.IsEmpty() || !Candidate.Item || Candidate.Item->Category != EAPItemCategory::Consumable) return false;
-	// Order kept on purpose: with a full bar this returns false, so right-clicking a registered item uses it.
+	// With a full bar this returns false. The inventory right-click uses already-registered items directly (see IsItemAssigned).
 	const int32 EmptyIndex = AssignedItems.IndexOfByKey(nullptr);
 	if (EmptyIndex == INDEX_NONE) return false;
 	if (AssignedItems.Contains(Candidate.Item)) return true;

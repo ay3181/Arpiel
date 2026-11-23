@@ -49,6 +49,7 @@ bool AAPStoryDialogueController::StartStory(const FName InSceneId)
 	}
 
 	ActiveWidget->OnAdvanceRequested.AddUniqueDynamic(this, &ThisClass::HandleAdvanceRequested);
+	ActiveWidget->OnChoiceSelected.AddUniqueDynamic(this, &ThisClass::HandleChoiceSelected);
 	ActiveWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleDialogueClosed);
 	UAPStoryDialogueDataLibrary::ResetDialogueState(PlayerCharacterId, RuntimeState);
 	ActiveSceneId = InSceneId;
@@ -81,11 +82,31 @@ bool AAPStoryDialogueController::AdvanceStory()
 	}
 
 	ActiveWidget->PresentDialogue(ViewData);
-	if (Row->AutoAdvanceSeconds > 0.0f)
+
+	TArray<FText> ChoiceTexts;
+	ActiveChoiceTargets.Reset();
+	AddChoiceIfValid(Row->Choice1Text, Row->Choice1NextRow, ChoiceTexts, ActiveChoiceTargets);
+	AddChoiceIfValid(Row->Choice2Text, Row->Choice2NextRow, ChoiceTexts, ActiveChoiceTargets);
+	AddChoiceIfValid(Row->Choice3Text, Row->Choice3NextRow, ChoiceTexts, ActiveChoiceTargets);
+	if (!ChoiceTexts.IsEmpty())
 	{
-		FTimerHandle AutoAdvanceTimer;
-		GetWorldTimerManager().SetTimer(AutoAdvanceTimer, this, &ThisClass::HandleAutoAdvance, Row->AutoAdvanceSeconds, false);
+		ActiveWidget->PresentChoices(ChoiceTexts);
+		return true;
 	}
+
+	if (!Row->NextRow.IsNone())
+	{
+		const int32 NextIndex = FindActiveRowIndex(Row->NextRow);
+		if (NextIndex != INDEX_NONE)
+		{
+			NextRowIndex = NextIndex;
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Story row in scene '%s' references missing NextRow '%s'. Continuing by Order."), *ActiveSceneId.ToString(), *Row->NextRow.ToString());
+		}
+	}
+
 	return true;
 }
 
@@ -117,6 +138,25 @@ void AAPStoryDialogueController::HandleAdvanceRequested()
 	AdvanceStory();
 }
 
+void AAPStoryDialogueController::HandleChoiceSelected(const int32 ChoiceIndex)
+{
+	if (!bIsStoryPlaying || !ActiveChoiceTargets.IsValidIndex(ChoiceIndex))
+	{
+		return;
+	}
+
+	const int32 TargetIndex = FindActiveRowIndex(ActiveChoiceTargets[ChoiceIndex]);
+	if (TargetIndex == INDEX_NONE)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story choice references missing row '%s'."), *ActiveChoiceTargets[ChoiceIndex].ToString());
+		return;
+	}
+
+	NextRowIndex = TargetIndex;
+	ActiveChoiceTargets.Reset();
+	AdvanceStory();
+}
+
 void AAPStoryDialogueController::HandleDialogueClosed()
 {
 	if (bIsStoryPlaying)
@@ -127,25 +167,50 @@ void AAPStoryDialogueController::HandleDialogueClosed()
 	}
 }
 
-void AAPStoryDialogueController::HandleAutoAdvance()
-{
-	AdvanceStory();
-}
-
 void AAPStoryDialogueController::ClearActiveStory()
 {
 	GetWorldTimerManager().ClearAllTimersForObject(this);
 	if (IsValid(ActiveWidget))
 	{
 		ActiveWidget->OnAdvanceRequested.RemoveDynamic(this, &ThisClass::HandleAdvanceRequested);
+		ActiveWidget->OnChoiceSelected.RemoveDynamic(this, &ThisClass::HandleChoiceSelected);
 		ActiveWidget->OnCloseRequested.RemoveDynamic(this, &ThisClass::HandleDialogueClosed);
 	}
 	ActiveRows.Reset();
+	ActiveChoiceTargets.Reset();
 	ActiveWidget = nullptr;
 	RuntimeState = FAPStoryDialogueRuntimeState();
 	ActiveSceneId = NAME_None;
 	NextRowIndex = 0;
 	bIsStoryPlaying = false;
+}
+
+int32 AAPStoryDialogueController::FindActiveRowIndex(const FName RowName) const
+{
+	if (RowName.IsNone() || !IsValid(StoryDialogueTable))
+	{
+		return INDEX_NONE;
+	}
+
+	const FAPStoryDialogueRow* TargetRow = StoryDialogueTable->FindRow<FAPStoryDialogueRow>(RowName, TEXT("Find Story Branch Target"), false);
+	return TargetRow ? ActiveRows.IndexOfByKey(TargetRow) : INDEX_NONE;
+}
+
+void AAPStoryDialogueController::AddChoiceIfValid(const FText& ChoiceText, const FName TargetRowName, TArray<FText>& OutChoiceTexts, TArray<FName>& OutChoiceTargets) const
+{
+	if (ChoiceText.IsEmptyOrWhitespace() || TargetRowName.IsNone())
+	{
+		return;
+	}
+
+	if (FindActiveRowIndex(TargetRowName) == INDEX_NONE)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story choice '%s' references missing row '%s' in scene '%s'."), *ChoiceText.ToString(), *TargetRowName.ToString(), *ActiveSceneId.ToString());
+		return;
+	}
+
+	OutChoiceTexts.Add(ChoiceText);
+	OutChoiceTargets.Add(TargetRowName);
 }
 
 void AAPStoryDialogueController::FinishStory()

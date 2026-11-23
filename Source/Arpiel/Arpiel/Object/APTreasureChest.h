@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
 #include "APTreasureChest.generated.h"
 
@@ -33,7 +34,7 @@ public:
 
 	/** Called after all rolled items have been placed in the player's inventory. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Chest|Interaction")
-	void OnChestOpened(APawn* Player, const TArray<UAPItemDataAsset*>& GrantedItems);
+	void OnChestOpened(APawn* Player, const TArray<FDataTableRowHandle>& GrantedItems);
 
 protected:
 	/** Select this component in a Blueprint or placed actor to set its Static Mesh in Details. */
@@ -44,9 +45,12 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Chest|Interaction", meta = (ClampMin = "0.0"))
 	float InteractionRange = 250.0f;
 
-	/** Items from which this chest rolls its rewards. Editable in both the Blueprint and placed-actor Details panels. */
+	/**
+	 * Item rows from which this chest rolls. Add a table and then select its Row
+	 * Name in each entry; no UAPItemDataAsset needs to be created manually.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Chest|Rewards")
-	TArray<TObjectPtr<UAPItemDataAsset>> ItemPool;
+	TArray<FDataTableRowHandle> ItemPool;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Chest|Rewards", meta = (ClampMin = "1"))
 	int32 MinRewardCount = 3;
@@ -62,5 +66,5 @@ private:
 	/** Runtime-only and intentionally local to this world/player. */
 	bool bOpened = false;
 
-	bool RollRewards(TArray<UAPItemDataAsset*>& OutItems) const;
+	bool RollRewards(TArray<FDataTableRowHandle>& OutItems) const;
 };

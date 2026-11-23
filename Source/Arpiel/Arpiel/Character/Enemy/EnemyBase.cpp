@@ -52,9 +52,18 @@ void AEnemyBase::Tick(float DeltaTime)
 		return;
 	}
 
-	if (bIsHitReacting && GetWorld()->GetTimeSeconds() >= HitReactionEndTime)
+	if (bIsHitReacting)
 	{
-		bIsHitReacting = false;
+		// The configured duration is a fallback for enemies without a hit montage.
+		// A playing montage always keeps the enemy rooted until it actually ends.
+		if (GetWorld()->GetTimeSeconds() >= HitReactionEndTime && !IsHitReactionMontagePlaying())
+		{
+			bIsHitReacting = false;
+		}
+		else
+		{
+			StopAIMovement();
+		}
 	}
 
 	if (bIsUsingSkill && GetWorld()->GetTimeSeconds() >= SkillStateEndTime)
@@ -302,6 +311,25 @@ void AEnemyBase::StopAIMovement()
 	{
 		AIController->StopMovement();
 	}
+
+	// StopMovement cancels the path request, but does not necessarily clear an
+	// already-applied movement velocity until the next movement update.
+	GetCharacterMovement()->StopMovementImmediately();
+}
+
+bool AEnemyBase::IsHitReactionMontagePlaying() const
+{
+	if (!HitReactionMontage)
+	{
+		return false;
+	}
+
+	if (const UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
+	{
+		return AnimInstance->Montage_IsPlaying(HitReactionMontage);
+	}
+
+	return false;
 }
 
 void AEnemyBase::AttackTarget()
@@ -376,11 +404,13 @@ void AEnemyBase::Die(AController* Killer)
 		GameState->RegisterEnemyDefeat(this, Killer);
 	}
 
-	if (HasAuthority() && ExperienceReward > 0)
+	if (HasAuthority())
 	{
 		if (AAPPlayerState* KillerPlayerState = Killer ? Killer->GetPlayerState<AAPPlayerState>() : nullptr)
 		{
-			KillerPlayerState->GainExperience(ExperienceReward);
+			if (ExperienceReward > 0) KillerPlayerState->GainExperience(ExperienceReward);
+			// Ultimate gauge is granted for every kill, even from monsters that give no EXP.
+			KillerPlayerState->AddUltimateGauge(UltimateGaugeReward);
 		}
 	}
 

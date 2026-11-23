@@ -102,7 +102,21 @@ void UAPEquipmentWidget::ConfigureAccessorySlots()
 	}
 }
 
+void UAPEquipmentWidget::UpdateAccessorySlotVisibility()
+{
+	const TArray<UAPEquipmentSlotWidget*> ManualSlots =
+	{
+		AccessorySlot0.Get(), AccessorySlot1.Get(), AccessorySlot2.Get(), AccessorySlot3.Get(),
+		AccessorySlot4.Get(), AccessorySlot5.Get(), AccessorySlot6.Get(), AccessorySlot7.Get()
+	};
+	const int32 ActiveSlotCount = Equipment.IsValid() ? Equipment->GetAccessorySlotCount() : 0;
+	for (int32 Index = 0; Index < ManualSlots.Num(); ++Index)
+		if (UAPEquipmentSlotWidget* SlotWidget = ManualSlots[Index])
+			SlotWidget->SetVisibility(Index < ActiveSlotCount ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+}
+
 void UAPEquipmentWidget::HandleEquipmentChanged()
 {
-	RefreshEquipment();
+	// Each slot widget already listens to OnEquipmentChanged and refreshes itself; only the slot count can change here.
+	UpdateAccessorySlotVisibility();
 }

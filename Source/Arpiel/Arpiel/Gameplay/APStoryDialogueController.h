@@ -71,9 +71,13 @@ private:
 	void HandleAdvanceRequested();
 
 	UFUNCTION()
+	void HandleChoiceSelected(int32 ChoiceIndex);
+
+	UFUNCTION()
 	void HandleDialogueClosed();
 
-	void HandleAutoAdvance();
+	int32 FindActiveRowIndex(FName RowName) const;
+	void AddChoiceIfValid(const FText& ChoiceText, FName TargetRowName, TArray<FText>& OutChoiceTexts, TArray<FName>& OutChoiceTargets) const;
 
 	void ClearActiveStory();
 	void FinishStory();
@@ -82,6 +86,7 @@ private:
 	TObjectPtr<UAPStoryDialogueWidget> ActiveWidget;
 	FAPStoryDialogueRuntimeState RuntimeState;
 	FName ActiveSceneId;
+	TArray<FName> ActiveChoiceTargets;
 	int32 NextRowIndex = 0;
 	bool bIsStoryPlaying = false;
 };

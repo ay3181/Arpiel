@@ -16,6 +16,19 @@ void UAPStoryDialogueWidget::NativeOnInitialized()
 	{
 		NextButton->OnClicked.AddDynamic(this, &ThisClass::HandleNextButtonClicked);
 	}
+	if (IsValid(ChoiceButton1))
+	{
+		ChoiceButton1->OnClicked.AddDynamic(this, &ThisClass::HandleChoiceButton1Clicked);
+	}
+	if (IsValid(ChoiceButton2))
+	{
+		ChoiceButton2->OnClicked.AddDynamic(this, &ThisClass::HandleChoiceButton2Clicked);
+	}
+	if (IsValid(ChoiceButton3))
+	{
+		ChoiceButton3->OnClicked.AddDynamic(this, &ThisClass::HandleChoiceButton3Clicked);
+	}
+	UpdateChoiceWidgets();
 }
 
 void UAPStoryDialogueWidget::PresentDialogue(const FAPStoryDialogueViewData& ViewData)
@@ -28,6 +41,8 @@ void UAPStoryDialogueWidget::PresentDialogue(const FAPStoryDialogueViewData& Vie
 	}
 
 	CurrentViewData = ViewData;
+	CurrentChoices.Reset();
+	UpdateChoiceWidgets();
 
 	if (IsValid(LocationText))
 	{
@@ -56,9 +71,31 @@ void UAPStoryDialogueWidget::PresentDialogue(const FAPStoryDialogueViewData& Vie
 
 void UAPStoryDialogueWidget::RequestAdvance()
 {
-	if (!CurrentViewData.DialogueText.IsEmptyOrWhitespace())
+	if (!CurrentViewData.DialogueText.IsEmptyOrWhitespace() && CurrentChoices.IsEmpty())
 	{
 		OnAdvanceRequested.Broadcast();
+	}
+}
+
+void UAPStoryDialogueWidget::PresentChoices(const TArray<FText>& Choices)
+{
+	CurrentChoices.Reset();
+	for (const FText& Choice : Choices)
+	{
+		if (!Choice.IsEmptyOrWhitespace() && CurrentChoices.Num() < 3)
+		{
+			CurrentChoices.Add(Choice);
+		}
+	}
+
+	UpdateChoiceWidgets();
+}
+
+void UAPStoryDialogueWidget::SelectChoice(const int32 ChoiceIndex)
+{
+	if (CurrentChoices.IsValidIndex(ChoiceIndex))
+	{
+		OnChoiceSelected.Broadcast(ChoiceIndex);
 	}
 }
 
@@ -154,6 +191,21 @@ void UAPStoryDialogueWidget::HandleNextButtonClicked()
 	RequestAdvance();
 }
 
+void UAPStoryDialogueWidget::HandleChoiceButton1Clicked()
+{
+	SelectChoice(0);
+}
+
+void UAPStoryDialogueWidget::HandleChoiceButton2Clicked()
+{
+	SelectChoice(1);
+}
+
+void UAPStoryDialogueWidget::HandleChoiceButton3Clicked()
+{
+	SelectChoice(2);
+}
+
 void UAPStoryDialogueWidget::SetImageTexture(UImage* Image, UTexture2D* Texture) const
 {
 	if (IsValid(Image) && IsValid(Texture))
@@ -172,4 +224,27 @@ void UAPStoryDialogueWidget::ApplyFaceTransform(UImage* FaceImage, const FVector
 	FaceImage->SetRenderTranslation(FaceOffset);
 	const float ClampedFaceScale = FMath::Max(FaceScale, 0.01f);
 	FaceImage->SetRenderScale(FVector2D(ClampedFaceScale, ClampedFaceScale));
+}
+
+void UAPStoryDialogueWidget::UpdateChoiceWidgets()
+{
+	if (IsValid(Select))
+	{
+		Select->SetVisibility(CurrentChoices.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	}
+
+	UButton* ChoiceButtons[] = { ChoiceButton1, ChoiceButton2, ChoiceButton3 };
+	UTextBlock* ChoiceTexts[] = { ChoiceText1, ChoiceText2, ChoiceText3 };
+	for (int32 ChoiceIndex = 0; ChoiceIndex < UE_ARRAY_COUNT(ChoiceButtons); ++ChoiceIndex)
+	{
+		const bool bShowChoice = CurrentChoices.IsValidIndex(ChoiceIndex);
+		if (UButton* ChoiceButton = ChoiceButtons[ChoiceIndex])
+		{
+			ChoiceButton->SetVisibility(bShowChoice ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		}
+		if (UTextBlock* ChoiceText = ChoiceTexts[ChoiceIndex])
+		{
+			ChoiceText->SetText(bShowChoice ? CurrentChoices[ChoiceIndex] : FText::GetEmpty());
+		}
+	}
 }

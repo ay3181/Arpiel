@@ -5,7 +5,14 @@
 UAPInventoryComponent::UAPInventoryComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
-	EquipmentSlots.SetNum(InitialSlotsPerTab); ConsumableSlots.SetNum(InitialSlotsPerTab); MaterialSlots.SetNum(InitialSlotsPerTab); GrowthSlots.SetNum(InitialSlotsPerTab); QuestSlots.SetNum(InitialSlotsPerTab); MiscellaneousSlots.SetNum(InitialSlotsPerTab);
+}
+void UAPInventoryComponent::PostInitProperties()
+{
+	Super::PostInitProperties();
+	// Runs after Blueprint defaults are applied, so a BP value for InitialSlotsPerTab is respected.
+	const int32 Initial = FMath::Max(1, InitialSlotsPerTab);
+	for (TArray<FAPItemSlot>* Slots : {&EquipmentSlots, &ConsumableSlots, &MaterialSlots, &GrowthSlots, &QuestSlots, &MiscellaneousSlots})
+		if (Slots->Num() < Initial) Slots->SetNum(Initial);
 }
 int32 UAPInventoryComponent::GetSlotCapacity(EAPItemCategory Category) const { return GetSlotsInternal(Category).Num(); }
 int32 UAPInventoryComponent::GetUsedSlotCount(EAPItemCategory Category) const
@@ -118,6 +125,18 @@ bool UAPInventoryComponent::TakeSingleItemFromSlot(int32 SlotIndex, FAPItemSlot&
 	if (!EquipmentSlots.IsValidIndex(SlotIndex) || EquipmentSlots[SlotIndex].IsEmpty()) return false;
 	OutItem = EquipmentSlots[SlotIndex];
 	EquipmentSlots[SlotIndex].Clear();
+	OnInventoryChanged.Broadcast();
+	return true;
+}
+bool UAPInventoryComponent::SwapEquipmentSlot(int32 SlotIndex, FAPItemSlot& InOutItem)
+{
+	if (!EquipmentSlots.IsValidIndex(SlotIndex)) return false;
+	if (!InOutItem.IsEmpty() && (!InOutItem.Item || !InOutItem.Item->IsEquipment())) return false;
+	FAPItemSlot Incoming = InOutItem;
+	if (Incoming.IsEmpty()) Incoming.Clear();
+	else { Incoming.Quantity = 1; Incoming.EnhancementLevel = FMath::Clamp(Incoming.EnhancementLevel, 0, 12); }
+	InOutItem = EquipmentSlots[SlotIndex];
+	EquipmentSlots[SlotIndex] = Incoming;
 	OnInventoryChanged.Broadcast();
 	return true;
 }

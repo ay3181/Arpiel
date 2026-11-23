@@ -35,11 +35,9 @@ FReply UAPEquipmentSlotWidget::NativeOnPreviewMouseButtonDown(const FGeometry& I
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
 	{
 		const FAPItemSlot ItemSlot = Equipment.IsValid() ? Equipment->GetEquippedItem(EquipmentSlot, AccessoryIndex) : FAPItemSlot();
-		if (!ItemSlot.IsEmpty())
-		{
-			UnequipItem();
-			return FReply::Handled();
-		}
+		if (!ItemSlot.IsEmpty()) UnequipItem();
+		// Always consume right-clicks (even on empty slots) so they never reach the game behind the window.
+		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
 }

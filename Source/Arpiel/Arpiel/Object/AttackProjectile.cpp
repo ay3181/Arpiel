@@ -1,8 +1,10 @@
 #include "AttackProjectile.h"
 
-#include "Components/SphereComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -10,10 +12,10 @@ AAttackProjectile::AAttackProjectile()
 {
 	PrimaryActorTick.bCanEverTick = false;
 
-	Collision = CreateDefaultSubobject<USphereComponent>(TEXT("Collision"));
+	Collision = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Collision"));
 	SetRootComponent(Collision);
 
-	Collision->InitSphereRadius(14.0f);
+	Collision->InitCapsuleSize(14.0f, 70.0f);
 	Collision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	Collision->SetCollisionObjectType(ECC_WorldDynamic);
 	Collision->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -59,6 +61,26 @@ void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float I
 	Damage = InDamage;
 	bIsCritical = bInIsCritical;
 	bHasLaunched = true;
+
+	// Projectile collision responses alone are not enough when the owner's
+	// capsule blocks WorldDynamic. Add mutual movement ignores so the caster
+	// and their projectile never push, block, or overlap each other.
+	if (AActor* LaunchOwner = GetOwner())
+	{
+		Collision->IgnoreActorWhenMoving(LaunchOwner, true);
+		if (UPrimitiveComponent* OwnerRoot = Cast<UPrimitiveComponent>(LaunchOwner->GetRootComponent()))
+		{
+			OwnerRoot->IgnoreActorWhenMoving(this, true);
+		}
+	}
+	if (APawn* LaunchInstigator = GetInstigator())
+	{
+		Collision->IgnoreActorWhenMoving(LaunchInstigator, true);
+		if (UPrimitiveComponent* InstigatorRoot = Cast<UPrimitiveComponent>(LaunchInstigator->GetRootComponent()))
+		{
+			InstigatorRoot->IgnoreActorWhenMoving(this, true);
+		}
+	}
 
 	// Keep tunable Blueprint values authoritative if this function is called
 	// after the native constructor has run.

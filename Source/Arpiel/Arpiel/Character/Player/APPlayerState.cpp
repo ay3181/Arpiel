@@ -7,12 +7,15 @@
 #include "Arpiel/Item/APEquipmentComponent.h"
 #include "Arpiel/Item/APInventoryComponent.h"
 #include "Arpiel/Item/APQuickslotComponent.h"
+#include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
 #include "Arpiel/Item/APItemDataAsset.h"
+#include "Arpiel/Item/APItemTableRows.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
 
 AAPPlayerState::AAPPlayerState()
 {
@@ -24,6 +27,7 @@ AAPPlayerState::AAPPlayerState()
 	Inventory = CreateDefaultSubobject<UAPInventoryComponent>(TEXT("Inventory"));
 	Equipment = CreateDefaultSubobject<UAPEquipmentComponent>(TEXT("Equipment"));
 	Quickslots = CreateDefaultSubobject<UAPQuickslotComponent>(TEXT("Quickslots"));
+	SkillQuickslots = CreateDefaultSubobject<UAPSkillQuickslotComponent>(TEXT("SkillQuickslots"));
 
 }
 void AAPPlayerState::BeginPlay()
@@ -34,6 +38,39 @@ void AAPPlayerState::BeginPlay()
 }
 void AAPPlayerState::Tick(float DeltaTime) { Super::Tick(DeltaTime); UpdateCombatState(); UpdateTownRegeneration(DeltaTime); UpdateManaRegeneration(DeltaTime); }
 UAbilitySystemComponent* AAPPlayerState::GetAbilitySystemComponent() const { return AbilitySystemComponent; }
+UAPItemDataAsset* AAPPlayerState::ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow)
+{
+	// The GameInstance owns the shared definitions so they survive map transitions.
+	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>()) return GameInstance->ResolveItemDataTableRow(ItemRow);
+
+	// Fallback (no APGameInstance configured): per-PlayerState cache.
+	const UDataTable* Table = ItemRow.DataTable;
+	if (!Table || ItemRow.RowName.IsNone()) return nullptr;
+
+	const FString CacheKey = FString::Printf(TEXT("%s|%s"), *Table->GetPathName(), *ItemRow.RowName.ToString());
+	if (const TObjectPtr<UAPItemDataAsset>* Existing = RuntimeTableItems.Find(CacheKey)) return Existing->Get();
+
+	UAPItemDataAsset* RuntimeItem = NewObject<UAPItemDataAsset>(this, NAME_None, RF_Transient);
+	if (Table->GetRowStruct() == FAPConsumableItemRow::StaticStruct())
+	{
+		if (!Table->FindRow<FAPConsumableItemRow>(ItemRow.RowName, TEXT("AAPPlayerState::ResolveItemDataTableRow"), false)) return nullptr;
+		RuntimeItem->Category = EAPItemCategory::Consumable;
+		RuntimeItem->ConsumableRow = ItemRow;
+	}
+	else if (Table->GetRowStruct() == FAPEquipmentItemRow::StaticStruct())
+	{
+		if (!Table->FindRow<FAPEquipmentItemRow>(ItemRow.RowName, TEXT("AAPPlayerState::ResolveItemDataTableRow"), false)) return nullptr;
+		RuntimeItem->Category = EAPItemCategory::Equipment;
+		RuntimeItem->EquipmentRow = ItemRow;
+	}
+	else
+	{
+		return nullptr;
+	}
+
+	RuntimeTableItems.Add(CacheKey, RuntimeItem);
+	return RuntimeItem;
+}
 void AAPPlayerState::InitializeAbilitySystem(AActor* AvatarActor)
 {
 	if (!AbilitySystemComponent) return;
@@ -47,6 +84,7 @@ void AAPPlayerState::InitializeAbilitySystem(AActor* AvatarActor)
 		GameInstance->RestorePlayerStateIfPending(this);
 		bHasRestoredRuntimeState = true;
 	}
+	if (SkillQuickslots) SkillQuickslots->AutoAssignUnlockedSkills();
 	OnHealthChanged(GetHealth(), GetMaxHealth()); OnManaChanged(GetMana(), GetMaxMana());
 	OnExperienceChanged(FMath::RoundToInt(Attributes->GetExperience()), FMath::RoundToInt(Attributes->GetExperienceToNextLevel()));
 }
@@ -71,9 +109,25 @@ void AAPPlayerState::AddGold(int32 Amount)
 	Gold = FMath::Max(0, Gold + Amount);
 	if (Gold != PreviousGold) OnGoldChanged.Broadcast(Gold);
 }
+void AAPPlayerState::OnRep_Gold()
+{
+	OnGoldChanged.Broadcast(Gold);
+}
+void AAPPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AAPPlayerState, Gold);
+}
 void AAPPlayerState::SetCharacterClass(EAPCharacterClass NewClass)
 {
+	if (CharacterClass == NewClass) return;
 	CharacterClass = NewClass;
+	// The usable skill list changed: drop other-class skills from the quickslots, then register the new class's unlocked skills.
+	if (SkillQuickslots)
+	{
+		SkillQuickslots->RemoveUnavailableSkills();
+		SkillQuickslots->AutoAssignUnlockedSkills();
+	}
 }
 int32 AAPPlayerState::GetMaxLevel() const { return GetDefault<UAPProgressionSettings>()->PlayerMaxLevel; }
 int32 AAPPlayerState::GetCharacterLevel() const { return Attributes ? FMath::Max(1, FMath::RoundToInt(Attributes->GetLevel())) : 1; }
@@ -120,6 +174,7 @@ void AAPPlayerState::LevelUp()
 	ApplyLevelStats(true); // also sets ExperienceToNextLevel from the project EXP curve
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), Attributes->GetMaxMana());
 	OnLevelUp(FMath::RoundToInt(Attributes->GetLevel()));
+	if (SkillQuickslots) SkillQuickslots->AutoAssignUnlockedSkills();
 }
 float AAPPlayerState::GetDefenseLevelFactor(int32 InLevel) const
 {
@@ -253,19 +308,80 @@ float AAPPlayerState::GetSkillCooldownRemaining(FName SkillId) const
 	const float* EndTime = SkillCooldownEndTimes.Find(SkillId);
 	return EndTime && GetWorld() ? FMath::Max(0.0f, *EndTime - GetWorld()->GetTimeSeconds()) : 0.0f;
 }
+float AAPPlayerState::GetSkillCooldownPercent(FName SkillId) const
+{
+	const float* Duration = SkillCooldownDurations.Find(SkillId);
+	if (!Duration || *Duration <= 0.0f) return 0.0f;
+	return FMath::Clamp(GetSkillCooldownRemaining(SkillId) / *Duration, 0.0f, 1.0f);
+}
 bool AAPPlayerState::CanUseSkill(FName SkillId) const
 {
-	return FindSkill(SkillId) && !IsDead() && GetSkillCooldownRemaining(SkillId) <= 0.0f && GetMana() >= GetSkillManaCost(SkillId);
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	if (!Skill || !IsSkillUnlocked(SkillId) || IsDead() || GetSkillCooldownRemaining(SkillId) > 0.0f) return false;
+	return Skill->bIsUltimate ? IsUltimateGaugeFull() : GetMana() >= GetSkillManaCost(SkillId);
+}
+bool AAPPlayerState::IsSkillUnlocked(FName SkillId) const
+{
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	return Skill && IsSkillAvailableForClass(SkillId) && GetCharacterLevel() >= FMath::Max(1, Skill->RequiredLevel);
+}
+bool AAPPlayerState::IsSkillAvailableForClass(FName SkillId) const
+{
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	if (!Skill) return false;
+	return CharacterClass == EAPCharacterClass::None
+		|| Skill->RequiredClass == EAPCharacterClass::None
+		|| Skill->RequiredClass == CharacterClass;
+}
+TArray<FName> AAPPlayerState::GetAllSkillIds() const
+{
+	return GetSkillIdsForClass(CharacterClass);
+}
+TArray<FName> AAPPlayerState::GetSkillIdsForClass(EAPCharacterClass InClass) const
+{
+	TArray<FName> Result;
+	if (!SkillDataTable) return Result;
+	for (const FName& RowName : SkillDataTable->GetRowNames())
+	{
+		const FAPSkillDataRow* Skill = SkillDataTable->FindRow<FAPSkillDataRow>(RowName, TEXT("AAPPlayerState::GetSkillIdsForClass"), false);
+		if (Skill && (InClass == EAPCharacterClass::None || Skill->RequiredClass == EAPCharacterClass::None || Skill->RequiredClass == InClass))
+		{
+			Result.Add(RowName);
+		}
+	}
+	return Result;
+}
+void AAPPlayerState::AddUltimateGauge(float Amount)
+{
+	if (Amount > 0.0f) UltimateGauge = FMath::Clamp(UltimateGauge + Amount, 0.0f, UltimateGaugeMaximum);
 }
 bool AAPPlayerState::TryCommitSkill(FName SkillId)
 {
 	if (!CanUseSkill(SkillId)) return false;
-	const float ManaCost = GetSkillManaCost(SkillId);
-	if (!SpendMana(ManaCost)) return false;
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	const bool bUltimate = Skill && Skill->bIsUltimate;
+	const float ManaCost = bUltimate ? 0.0f : GetSkillManaCost(SkillId);
+	if (!bUltimate && !SpendMana(ManaCost)) return false;
+	if (bUltimate) UltimateGauge = 0.0f; // a full gauge is required and fully consumed
 	const float CooldownSeconds = GetSkillCooldown(SkillId);
 	SkillCooldownEndTimes.Add(SkillId, GetWorld()->GetTimeSeconds() + CooldownSeconds);
+	SkillCooldownDurations.Add(SkillId, CooldownSeconds);
 	OnSkillCommitted(SkillId, CooldownSeconds, ManaCost);
 	return true;
+}
+void AAPPlayerState::RefundSkill(FName SkillId, float ManaRefundRatio, float CooldownRatio)
+{
+	const FAPSkillDataRow* Skill = FindSkill(SkillId);
+	if (!Skill || !GetWorld()) return;
+	if (!Skill->bIsUltimate && ManaRefundRatio > 0.0f) RestoreMana(GetSkillManaCost(SkillId) * FMath::Clamp(ManaRefundRatio, 0.0f, 1.0f));
+	float* EndTime = SkillCooldownEndTimes.Find(SkillId);
+	float* Duration = SkillCooldownDurations.Find(SkillId);
+	if (EndTime && Duration && *Duration > 0.0f && CooldownRatio < 1.0f)
+	{
+		const float CooldownStartTime = *EndTime - *Duration;
+		*Duration *= FMath::Clamp(CooldownRatio, 0.0f, 1.0f);
+		*EndTime = CooldownStartTime + *Duration;
+	}
 }
 float AAPPlayerState::RollSkillHitDamage(FName SkillId, bool& bOutCritical) const
 {

@@ -1,0 +1,36 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "Input/Reply.h"
+#include "APSkillQuickslotSlotWidget.generated.h"
+
+class UAPSkillQuickslotComponent;
+class UImage;
+class UProgressBar;
+class UTextBlock;
+
+/** One normal or ultimate skill quickslot. Bind SkillIcon, KeyText, CooldownText, CooldownProgressBar and UltimateGaugeProgressBar as needed. */
+UCLASS(Abstract)
+class ARPIEL_API UAPSkillQuickslotSlotWidget : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	UFUNCTION(BlueprintCallable, Category = "Skill Quickslot") void SetSkillQuickslots(UAPSkillQuickslotComponent* InQuickslots, int32 InSlotIndex, bool bInUltimateSlot = false);
+	UFUNCTION(BlueprintCallable, Category = "Skill Quickslot") void Refresh();
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Skill Quickslot") FText KeyLabel;
+protected:
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& MouseEvent) override;
+	virtual void NativeDestruct() override;
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> SkillIcon;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> KeyText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> CooldownText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UProgressBar> CooldownProgressBar;
+	/** Only used by the G/ultimate slot. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UProgressBar> UltimateGaugeProgressBar;
+private:
+	TWeakObjectPtr<UAPSkillQuickslotComponent> Quickslots;
+	int32 SlotIndex = INDEX_NONE;
+	bool bUltimateSlot = false;
+};

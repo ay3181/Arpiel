@@ -13,7 +13,9 @@ public:
 protected:
 	virtual void NativeConstruct() override;
 	virtual void OnPushed_Implementation() override;
-	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UAPInventoryGridWidget> InventoryGrid;
+	// The child widget is named WBP_InventoryGrid in WBP_Inventory. Bind using
+	// that exact UMG variable name so tab selection can drive its contents.
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UAPInventoryGridWidget> WBP_InventoryGrid;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UAPInventoryTabWidget> EquipmentTab;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UAPInventoryTabWidget> ConsumableTab;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UAPInventoryTabWidget> MaterialTab;

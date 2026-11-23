@@ -7,6 +7,7 @@
 #include "APGameInstance.generated.h"
 
 class AAPPlayerState;
+class UAPItemDataAsset;
 
 /**
  * Runtime player data that must survive a non-seamless OpenLevel transition.
@@ -46,6 +47,9 @@ struct FAPPlayerRuntimeSnapshot
 	UPROPERTY() TArray<FAPItemSlot> EquipmentInventory;
 	/** Registered quickslot items (item references, not inventory slot indices). */
 	UPROPERTY() TArray<TObjectPtr<UAPItemDataAsset>> QuickslotItems;
+	UPROPERTY() TArray<FName> SkillQuickslotSkills;
+	UPROPERTY() FName UltimateSkill;
+	UPROPERTY() float UltimateGauge = 0.0f;
 	UPROPERTY() TArray<FAPItemSlot> ConsumableInventory;
 	UPROPERTY() TArray<FAPItemSlot> MaterialInventory;
 	UPROPERTY() TArray<FAPItemSlot> GrowthInventory;
@@ -98,6 +102,13 @@ public:
 
 	void RestorePlayerStateIfPending(AAPPlayerState* PlayerState);
 
+	/**
+	 * Returns the single runtime item definition for a consumable/equipment DataTable row.
+	 * Owned by the GameInstance so the same row keeps the same object across map transitions
+	 * (items stack together, quickslots count them) and no item keeps an old world alive.
+	 */
+	UAPItemDataAsset* ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow);
+
 private:
 	UPROPERTY(Transient) FString PlayerFamilyName = TEXT("타마데");
 	UPROPERTY(Transient) FString PlayerGivenName = TEXT("치유");
@@ -107,6 +118,8 @@ private:
 	UPROPERTY(Transient) FDataTableRowHandle SelectedPlayerCharacterData;
 	UPROPERTY(Transient) FAPPlayerRuntimeSnapshot PlayerSnapshot;
 	bool bRestorePending = false;
+	/** "TablePath|RowName" -> runtime item definition. Lives for the whole game session. */
+	UPROPERTY(Transient) TMap<FString, TObjectPtr<UAPItemDataAsset>> RuntimeTableItems;
 	FDelegateHandle PreLoadMapHandle;
 
 	void HandlePreLoadMap(const FString& MapName);

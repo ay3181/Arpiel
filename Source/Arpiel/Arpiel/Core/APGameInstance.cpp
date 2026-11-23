@@ -5,7 +5,10 @@
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Item/APEquipmentComponent.h"
 #include "Arpiel/Item/APQuickslotComponent.h"
+#include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
 #include "Arpiel/Item/APInventoryComponent.h"
+#include "Arpiel/Item/APItemDataAsset.h"
+#include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CoreDelegates.h"
@@ -145,6 +148,9 @@ void UAPGameInstance::CapturePlayerState(const AAPPlayerState* PlayerState)
 		Equipment->GetAllEquippedItems(PlayerSnapshot.Weapon, PlayerSnapshot.Head, PlayerSnapshot.UpperBody, PlayerSnapshot.LowerBody, PlayerSnapshot.Shoes, PlayerSnapshot.Accessories);
 	if (const UAPQuickslotComponent* Quickslots = PlayerState->GetQuickslots())
 		Quickslots->GetAssignedItems(PlayerSnapshot.QuickslotItems);
+	if (const UAPSkillQuickslotComponent* SkillQuickslots = PlayerState->GetSkillQuickslots())
+		SkillQuickslots->GetAssignedSkills(PlayerSnapshot.SkillQuickslotSkills, PlayerSnapshot.UltimateSkill);
+	PlayerSnapshot.UltimateGauge = PlayerState->GetUltimateGauge();
 
 	bRestorePending = true;
 }
@@ -184,6 +190,9 @@ void UAPGameInstance::RestorePlayerStateIfPending(AAPPlayerState* PlayerState)
 		Equipment->RestoreAllEquippedItems(PlayerSnapshot.Weapon, PlayerSnapshot.Head, PlayerSnapshot.UpperBody, PlayerSnapshot.LowerBody, PlayerSnapshot.Shoes, PlayerSnapshot.Accessories);
 	if (UAPQuickslotComponent* Quickslots = PlayerState->GetQuickslots())
 		Quickslots->RestoreAssignedItems(PlayerSnapshot.QuickslotItems);
+	if (UAPSkillQuickslotComponent* SkillQuickslots = PlayerState->GetSkillQuickslots())
+		SkillQuickslots->RestoreAssignedSkills(PlayerSnapshot.SkillQuickslotSkills, PlayerSnapshot.UltimateSkill);
+	PlayerState->AddUltimateGauge(PlayerSnapshot.UltimateGauge);
 
 	bRestorePending = false;
 }
@@ -192,4 +201,35 @@ void UAPGameInstance::ClearPendingPlayerState()
 {
 	PlayerSnapshot = FAPPlayerRuntimeSnapshot();
 	bRestorePending = false;
+}
+
+UAPItemDataAsset* UAPGameInstance::ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow)
+{
+	const UDataTable* Table = ItemRow.DataTable;
+	if (!Table || ItemRow.RowName.IsNone()) return nullptr;
+
+	const FString CacheKey = FString::Printf(TEXT("%s|%s"), *Table->GetPathName(), *ItemRow.RowName.ToString());
+	if (const TObjectPtr<UAPItemDataAsset>* Existing = RuntimeTableItems.Find(CacheKey)) return Existing->Get();
+
+	EAPItemCategory Category = EAPItemCategory::Miscellaneous;
+	if (Table->GetRowStruct() == FAPConsumableItemRow::StaticStruct())
+	{
+		if (!Table->FindRow<FAPConsumableItemRow>(ItemRow.RowName, TEXT("UAPGameInstance::ResolveItemDataTableRow"), false)) return nullptr;
+		Category = EAPItemCategory::Consumable;
+	}
+	else if (Table->GetRowStruct() == FAPEquipmentItemRow::StaticStruct())
+	{
+		if (!Table->FindRow<FAPEquipmentItemRow>(ItemRow.RowName, TEXT("UAPGameInstance::ResolveItemDataTableRow"), false)) return nullptr;
+		Category = EAPItemCategory::Equipment;
+	}
+	else
+	{
+		return nullptr;
+	}
+
+	UAPItemDataAsset* RuntimeItem = NewObject<UAPItemDataAsset>(this, NAME_None, RF_Transient);
+	RuntimeItem->Category = Category;
+	if (Category == EAPItemCategory::Consumable) RuntimeItem->ConsumableRow = ItemRow; else RuntimeItem->EquipmentRow = ItemRow;
+	RuntimeTableItems.Add(CacheKey, RuntimeItem);
+	return RuntimeItem;
 }

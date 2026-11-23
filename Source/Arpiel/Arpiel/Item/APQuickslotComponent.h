@@ -35,6 +35,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quickslot") bool CanUseItem(const UAPItemDataAsset* Item) const;
 	/** Registers the item in the given inventory slot into the first vacant quickslot. True when it is (already) registered. */
 	UFUNCTION(BlueprintCallable, Category = "Quickslot") bool AssignFirstEmptyFromInventory(int32 ConsumableInventorySlotIndex);
+	/** True when the item is registered in any quickslot. */
+	UFUNCTION(BlueprintPure, Category = "Quickslot") bool IsItemAssigned(const UAPItemDataAsset* Item) const { return Item && AssignedItems.Contains(Item); }
 	/** Removes the registration only; the items stay in the inventory. */
 	UFUNCTION(BlueprintCallable, Category = "Quickslot") bool ClearSlot(int32 QuickslotIndex);
 	/** Uses one of the registered item and starts the shared five-second cooldown. */

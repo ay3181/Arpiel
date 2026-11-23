@@ -8,13 +8,15 @@
 
 class UAPItemDataAsset;
 
-/** Six independent inventory tabs. Every tab begins with 20 available slots. */
+/** Six independent inventory tabs. Every tab begins with InitialSlotsPerTab available slots (28 by default). */
 UCLASS(ClassGroup = (RPG), BlueprintType, meta = (BlueprintSpawnableComponent))
 class ARPIEL_API UAPInventoryComponent : public UActorComponent
 {
 	GENERATED_BODY()
 public:
 	UAPInventoryComponent();
+	/** Applies the (possibly Blueprint-overridden) InitialSlotsPerTab. Tabs only grow here, so expansions are kept. */
+	virtual void PostInitProperties() override;
 	UFUNCTION(BlueprintPure, Category = "Inventory") int32 GetSlotCapacity(EAPItemCategory Category) const;
 	UFUNCTION(BlueprintPure, Category = "Inventory") int32 GetUsedSlotCount(EAPItemCategory Category) const;
 	UFUNCTION(BlueprintPure, Category = "Inventory") FAPItemSlot GetSlot(EAPItemCategory Category, int32 SlotIndex) const;
@@ -34,6 +36,8 @@ public:
 	void RestoreAllSlots(const TArray<FAPItemSlot>& InEquipment, const TArray<FAPItemSlot>& InConsumable, const TArray<FAPItemSlot>& InMaterial, const TArray<FAPItemSlot>& InGrowth, const TArray<FAPItemSlot>& InQuest, const TArray<FAPItemSlot>& InMiscellaneous);
 	/** Used by equipment. The slot remains in the equipment tab but becomes empty. */
 	bool TakeSingleItemFromSlot(int32 SlotIndex, FAPItemSlot& OutItem);
+	/** Swaps an equipment-tab slot with InOutItem (which may be empty). Lets equipping work even when the tab is full. */
+	bool SwapEquipmentSlot(int32 SlotIndex, FAPItemSlot& InOutItem);
 	/** C++ entry point used for both inventory and equipped items. The operation is atomic: gems are only consumed when enhancement succeeds. */
 	bool EnhanceEquipment(FAPItemSlot& EquipmentItem);
 	DECLARE_MULTICAST_DELEGATE(FOnInventoryChanged); FOnInventoryChanged OnInventoryChanged;

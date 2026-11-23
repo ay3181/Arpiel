@@ -15,6 +15,7 @@ class UGameplayAbility;
 class UAPInventoryComponent;
 class UAPEquipmentComponent;
 class UAPQuickslotComponent;
+class UAPSkillQuickslotComponent;
 struct FOnAttributeChangeData;
 
 UCLASS()
@@ -26,13 +27,17 @@ public:
 	AAPPlayerState();
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	void InitializeAbilitySystem(AActor* AvatarActor);
 
 	UFUNCTION(BlueprintPure, Category = "GAS") UAPAttributeSet* GetAttributes() const { return Attributes; }
 	UFUNCTION(BlueprintPure, Category = "RPG|Inventory") UAPInventoryComponent* GetInventory() const { return Inventory; }
+	/** Resolves an equipment/consumable DataTable row to this player's cached runtime item definition. */
+	UAPItemDataAsset* ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow);
 	UFUNCTION(BlueprintPure, Category = "RPG|Equipment") UAPEquipmentComponent* GetEquipment() const { return Equipment; }
 	UFUNCTION(BlueprintPure, Category = "RPG|Quickslot") UAPQuickslotComponent* GetQuickslots() const { return Quickslots; }
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") UAPSkillQuickslotComponent* GetSkillQuickslots() const { return SkillQuickslots; }
 	UFUNCTION(BlueprintPure, Category = "Combat") bool IsInCombat() const { return bIsInCombat; }
 	UFUNCTION(BlueprintCallable, Category = "Combat") void EnterCombat(AActor* CombatSource);
 	UFUNCTION(BlueprintCallable, Category = "Combat") void ExitCombat(AActor* CombatSource);
@@ -76,9 +81,30 @@ public:
 	/** Cooldown after CooldownReduction. */
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") float GetSkillCooldown(FName SkillId) const;
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") float GetSkillCooldownRemaining(FName SkillId) const;
+	/** Remaining / total of the running cooldown (0..1). Uses the duration fixed at cast time, so gear swaps don't make the bar jump. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") float GetSkillCooldownPercent(FName SkillId) const;
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool CanUseSkill(FName SkillId) const;
+	/** Level reached AND the skill belongs to this player's class. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool IsSkillUnlocked(FName SkillId) const;
+	/** True if the skill is common (RequiredClass None), matches this player's class, or the player's class is still None. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool IsSkillAvailableForClass(FName SkillId) const;
+	/** Skill IDs of this player's class (+ common skills) in DataTable order, for the skill book and auto-registration. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") TArray<FName> GetAllSkillIds() const;
+	/** Skill IDs a given class would get (+ common skills), e.g. for a class preview on the character-creation screen. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") TArray<FName> GetSkillIdsForClass(EAPCharacterClass InClass) const;
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") float GetUltimateGauge() const { return UltimateGauge; }
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") float GetUltimateGaugePercent() const { return UltimateGaugeMaximum > 0.0f ? FMath::Clamp(UltimateGauge / UltimateGaugeMaximum, 0.0f, 1.0f) : 0.0f; }
+	/** Ultimates can only be cast with a completely full gauge. */
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool IsUltimateGaugeFull() const { return UltimateGauge >= UltimateGaugeMaximum; }
+	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") void AddUltimateGauge(float Amount);
 	/** Checks cooldown + mana, then spends mana and starts the cooldown. Call when the cast begins. */
 	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") bool TryCommitSkill(FName SkillId);
+	/**
+	 * Gives back part of a committed cast (e.g. the paper crane found no enemy).
+	 * ManaRefundRatio 0.5 = half of the skill's mana cost back.
+	 * CooldownRatio 0.5 = the cooldown that started at commit becomes half as long (only shortens, never lengthens).
+	 */
+	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") void RefundSkill(FName SkillId, float ManaRefundRatio, float CooldownRatio);
 	/** Rolls one hit of the skill (total multiplier / HitCount, crit included) before target defense. */
 	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") float RollSkillHitDamage(FName SkillId, bool& bOutCritical) const;
 	/** Applies one hit to Target. Call from the animation's hit Notify once per hit. Returns damage dealt. */
@@ -103,11 +129,12 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Inventory") TObjectPtr<UAPInventoryComponent> Inventory;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Equipment") TObjectPtr<UAPEquipmentComponent> Equipment;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Quickslot") TObjectPtr<UAPQuickslotComponent> Quickslots;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Skill") TObjectPtr<UAPSkillQuickslotComponent> SkillQuickslots;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GAS") TArray<TSubclassOf<UGameplayAbility>> DefaultAbilities;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Town", meta = (ClampMin = "0.0")) float TownRegenerationPercentPerSecond = 0.1f;
 
 	/** Persistent currencies/progression. Inventory and equipment will use separate components later. */
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 Gold = 0;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Gold, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 Gold = 0;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 UnspentStatPoints = 0;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 SkillPoints = 0;
 
@@ -119,6 +146,9 @@ protected:
 
 	/** DataTable using FAPSkillDataRow. Row name = skill ID. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill") TObjectPtr<UDataTable> SkillDataTable;
+	/** Filled by defeating monsters. Ultimate rows consume this instead of MP. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "0.0", ClampMax = "100.0")) float UltimateGauge = 0.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "1.0")) float UltimateGaugeMaximum = 100.0f;
 
 private:
 	bool bIsInCombat = false;
@@ -132,6 +162,10 @@ private:
 	float ManaRegenerationElapsed = 0.0f;
 	/** SkillId -> world time when the cooldown ends. */
 	TMap<FName, float> SkillCooldownEndTimes;
+	/** SkillId -> total cooldown length fixed when the cast was committed (for the HUD progress bar). */
+	TMap<FName, float> SkillCooldownDurations;
+	/** Keeps runtime DataTable-backed item definitions alive and makes equal rows stack together. */
+	UPROPERTY(Transient) TMap<FString, TObjectPtr<UAPItemDataAsset>> RuntimeTableItems;
 	const FAPSkillDataRow* FindSkill(FName SkillId) const;
 	float GetBaseMaxMana() const;
 	/** Selected character's Lv1 stats divided by the shared Lv1 curve (1.0 when no character row is selected). */
@@ -147,4 +181,5 @@ private:
 	void HandleManaChanged(const FOnAttributeChangeData& ChangeData);
 	void HandleExperienceChanged(const FOnAttributeChangeData& ChangeData);
 	void HandleEquipmentChanged();
+	UFUNCTION() void OnRep_Gold();
 };

@@ -7,7 +7,8 @@ UAPEquipmentComponent::UAPEquipmentComponent() { PrimaryComponentTick.bCanEverTi
 void UAPEquipmentComponent::BeginPlay()
 {
 	Super::BeginPlay(); Inventory = GetOwner() ? GetOwner()->FindComponentByClass<UAPInventoryComponent>() : nullptr;
-	AccessorySlots.SetNum(FMath::Max(1, InitialAccessorySlots));
+	// Only grow: a map-transition restore may already have run with expanded (and occupied) accessory slots.
+	if (AccessorySlots.Num() < FMath::Max(1, InitialAccessorySlots)) AccessorySlots.SetNum(FMath::Max(1, InitialAccessorySlots));
 }
 bool UAPEquipmentComponent::SetAccessorySlotCount(int32 NewSlotCount)
 {
@@ -34,11 +35,17 @@ bool UAPEquipmentComponent::EquipFromInventory(int32 InventorySlotIndex, int32 A
 	if (!Inventory) Inventory = GetOwner() ? GetOwner()->FindComponentByClass<UAPInventoryComponent>() : nullptr;
 	const FAPItemSlot Candidate = Inventory ? Inventory->GetSlot(EAPItemCategory::Equipment, InventorySlotIndex) : FAPItemSlot();
 	if (Candidate.IsEmpty() || !Candidate.Item || !CanEquipItem(Candidate.Item)) return false;
-	FAPItemSlot* Destination = GetMutableEquippedItem(Candidate.Item->GetEquipmentSlot(), AccessoryIndex); if (!Destination) return false;
-	if (!Destination->IsEmpty() && !Inventory->AddEquipmentItem(*Destination)) return false;
-	FAPItemSlot TakenItem;
-	if (!Inventory->TakeSingleItemFromSlot(InventorySlotIndex, TakenItem)) return false;
-	*Destination = TakenItem;
+	const EAPEquipmentSlot TargetSlot = Candidate.Item->GetEquipmentSlot();
+	if (TargetSlot == EAPEquipmentSlot::Accessory && AccessoryIndex < 0)
+	{
+		const int32 EmptyIndex = AccessorySlots.IndexOfByPredicate([](const FAPItemSlot& Slot) { return Slot.IsEmpty(); });
+		AccessoryIndex = EmptyIndex != INDEX_NONE ? EmptyIndex : 0;
+	}
+	FAPItemSlot* Destination = GetMutableEquippedItem(TargetSlot, FMath::Max(0, AccessoryIndex)); if (!Destination) return false;
+	// Swap in place: the old item (or nothing) takes the new item's inventory slot, so a full tab never blocks a swap.
+	FAPItemSlot Item = Destination->IsEmpty() ? FAPItemSlot() : *Destination;
+	if (!Inventory->SwapEquipmentSlot(InventorySlotIndex, Item)) return false;
+	*Destination = Item;
 	OnEquipmentChanged.Broadcast();
 	return true;
 }

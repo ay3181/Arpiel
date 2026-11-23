@@ -140,6 +140,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards", meta = (ClampMin = "0"))
 	int32 GoldReward = 0;
 
+	/** Ultimate gauge granted to the player who defeats this monster. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards", meta = (ClampMin = "0.0"))
+	float UltimateGaugeReward = 10.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Combat", meta = (ClampMin = "0.0"))
 	float HitReactionDuration = 0.2f;
 
@@ -171,7 +175,7 @@ protected:
 	bool bBasicAttackDamagePending = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI", meta = (ClampMin = "0.0"))
-	float DetectionRange = 1200.0f;
+	float DetectionRange = 600.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI")
 	bool bCanChaseTarget = true;
@@ -233,6 +237,7 @@ private:
 	void ChaseTarget();
 	void ReturnHome();
 	void StopAIMovement();
+	bool IsHitReactionMontagePlaying() const;
 	void AttackTarget();
 	void UseSkill();
 	void FaceTarget();

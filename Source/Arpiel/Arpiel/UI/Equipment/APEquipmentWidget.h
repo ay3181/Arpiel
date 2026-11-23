@@ -26,7 +26,7 @@ public:
 
 	/** Equips an item from the equipment inventory tab; replacements return to inventory. */
 	UFUNCTION(BlueprintCallable, Category = "Equipment")
-	bool EquipFromInventory(int32 InventorySlotIndex, int32 AccessoryIndex = 0);
+	bool EquipFromInventory(int32 InventorySlotIndex, int32 AccessoryIndex = -1);
 
 	/** Unequips a position into inventory. The player state's attributes are recalculated immediately. */
 	UFUNCTION(BlueprintCallable, Category = "Equipment")
@@ -63,6 +63,8 @@ private:
 	void BindOwningPlayerEquipment();
 	void ConfigureFixedSlots();
 	void ConfigureAccessorySlots();
+	/** Shows only as many accessory slots as the component owns. Slot contents refresh themselves. */
+	void UpdateAccessorySlotVisibility();
 	void HandleEquipmentChanged();
 
 	TWeakObjectPtr<UAPEquipmentComponent> Equipment;

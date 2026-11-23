@@ -6,7 +6,7 @@
 
 class UDamageType;
 class UProjectileMovementComponent;
-class USphereComponent;
+class UCapsuleComponent;
 class UStaticMeshComponent;
 class UPrimitiveComponent;
 
@@ -29,8 +29,9 @@ public:
 	void LaunchInDirection(const FVector& WorldDirection, float InDamage, bool bInIsCritical = false);
 
 protected:
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile")
-	TObjectPtr<USphereComponent> Collision;
+	/** Vertical hit volume. Its size is driven by the values below in Blueprint children. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile|Collision")
+	TObjectPtr<UCapsuleComponent> Collision;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile")
 	TObjectPtr<UStaticMeshComponent> ProjectileMesh;

@@ -33,21 +33,30 @@ bool AAPTreasureChest::Interact(APawn* Player)
 
 	AAPPlayerState* PlayerState = Player->GetPlayerState<AAPPlayerState>();
 	UAPInventoryComponent* Inventory = PlayerState ? PlayerState->GetInventory() : nullptr;
+	TArray<FDataTableRowHandle> GrantedRows;
+	if (!Inventory || !PlayerState || !RollRewards(GrantedRows)) return false;
+
 	TArray<UAPItemDataAsset*> GrantedItems;
-	if (!Inventory || !RollRewards(GrantedItems) || !Inventory->AddItems(GrantedItems)) return false;
+	for (const FDataTableRowHandle& ItemRow : GrantedRows)
+	{
+		UAPItemDataAsset* Item = PlayerState->ResolveItemDataTableRow(ItemRow);
+		if (!Item) return false;
+		GrantedItems.Add(Item);
+	}
+	if (!Inventory->AddItems(GrantedItems)) return false;
 
 	bOpened = true;
 	SetActorHiddenInGame(true);
 	SetActorEnableCollision(false);
-	OnChestOpened(Player, GrantedItems);
+	OnChestOpened(Player, GrantedRows);
 	return true;
 }
 
-bool AAPTreasureChest::RollRewards(TArray<UAPItemDataAsset*>& OutItems) const
+bool AAPTreasureChest::RollRewards(TArray<FDataTableRowHandle>& OutItems) const
 {
 	OutItems.Reset();
-	TArray<UAPItemDataAsset*> Candidates;
-	for (UAPItemDataAsset* Item : ItemPool) if (Item) Candidates.Add(Item);
+	TArray<FDataTableRowHandle> Candidates;
+	for (const FDataTableRowHandle& Item : ItemPool) if (Item.DataTable && !Item.RowName.IsNone()) Candidates.Add(Item);
 	if (Candidates.IsEmpty()) return false;
 
 	const int32 Minimum = FMath::Min(FMath::Max(1, MinRewardCount), MaxRewardCount);

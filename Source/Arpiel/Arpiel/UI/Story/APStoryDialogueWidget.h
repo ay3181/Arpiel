@@ -89,6 +89,7 @@ struct FAPStoryDialogueViewData
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FAPStoryDialogueAdvanceRequested);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FAPStoryDialogueCloseRequested);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPStoryDialogueChoiceSelected, int32, ChoiceIndex);
 
 /**
  * Presentation-only story dialogue widget. It does not own story order or Data Tables;
@@ -108,6 +109,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Story Dialogue|Events")
 	FAPStoryDialogueCloseRequested OnCloseRequested;
 
+	/** Broadcast when SelectChoice selects one of the currently visible choices. */
+	UPROPERTY(BlueprintAssignable, Category = "Story Dialogue|Events")
+	FAPStoryDialogueChoiceSelected OnChoiceSelected;
+
 	/** Updates the persistent bubble, location, name, standees, emphasis, and tails. Empty dialogue closes the widget. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
 	void PresentDialogue(const FAPStoryDialogueViewData& ViewData);
@@ -115,6 +120,17 @@ public:
 	/** Call from a WBP button, click catcher, or input action. Story advancement remains owned by the controller. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
 	void RequestAdvance();
+
+	/** Shows one to three choices and updates the WBP choice widgets. */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue|Choices")
+	void PresentChoices(const TArray<FText>& Choices);
+
+	/** Call from the corresponding WBP choice button (zero-based: 0, 1, or 2). */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue|Choices")
+	void SelectChoice(int32 ChoiceIndex);
+
+	UFUNCTION(BlueprintPure, Category = "Story Dialogue|Choices")
+	const TArray<FText>& GetCurrentChoices() const { return CurrentChoices; }
 
 	/** Requests removal through UAPUIManagerSubsystem. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
@@ -192,6 +208,28 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> NextButton;
 
+	/** Choice container and children in WBP_StoryDialogue. Select is collapsed whenever the current row has no choices. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Select;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> ChoiceButton1;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> ChoiceButton2;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> ChoiceButton3;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ChoiceText1;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ChoiceText2;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ChoiceText3;
+
 	/** Multiplies RGB for the speaking character while keeping it fully opaque. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Story Dialogue|Appearance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float ActiveStandingBrightness = 1.0f;
@@ -208,9 +246,22 @@ private:
 	UFUNCTION()
 	void HandleNextButtonClicked();
 
+	UFUNCTION()
+	void HandleChoiceButton1Clicked();
+
+	UFUNCTION()
+	void HandleChoiceButton2Clicked();
+
+	UFUNCTION()
+	void HandleChoiceButton3Clicked();
+
 	void SetImageTexture(UImage* Image, UTexture2D* Texture) const;
 	void ApplyFaceTransform(UImage* FaceImage, const FVector2D& FaceOffset, float FaceScale) const;
+	void UpdateChoiceWidgets();
 
 	UPROPERTY(Transient)
 	FAPStoryDialogueViewData CurrentViewData;
+
+	UPROPERTY(Transient)
+	TArray<FText> CurrentChoices;
 };

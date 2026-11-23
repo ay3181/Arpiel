@@ -228,9 +228,12 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat Power", meta = (ClampMin = "0.0"))
 	float ExpectedCombatPowerPerLevel = 1000.0f;
 
-	/** Player damage is expressed in satisfying, larger combat-text units without changing the intended hit count. Enemy HP uses the same multiplier. */
+	/**
+	 * Extra multiplier on player damage numbers. Enemy HP uses the same multiplier, so hit counts never change.
+	 * 2026-11-23: 10 -> 1 (damage numbers were too large). Keep at 1 unless the display scale is redesigned.
+	 */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "1.0"))
-	float PlayerDamageNumberMultiplier = 10.0f;
+	float PlayerDamageNumberMultiplier = 1.0f;
 
 	/** Random integer added after every player damage calculation. Default 5 produces a final -5~+5 spread. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "0"))

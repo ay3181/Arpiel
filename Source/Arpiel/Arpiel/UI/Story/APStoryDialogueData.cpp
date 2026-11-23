@@ -5,7 +5,8 @@
 
 namespace APStoryDialogueData
 {
-	const FName NarrationId(TEXT("Narration"));
+	const FName NpcSpeakerId(TEXT("NPC"));
+	const FName PlayerSpeakerId(TEXT("Player"));
 	const FName DefaultBubbleId(TEXT("Default"));
 	const FName ShoutBubbleId(TEXT("Shout"));
 	const FName LeftTailId(TEXT("Left"));
@@ -47,7 +48,11 @@ bool UAPStoryDialogueDataLibrary::ResolveDialogueRow(UObject* WorldContextObject
 	}
 	if (!DialogueRow.SpeakerId.IsNone())
 	{
-		InOutState.CurrentSpeakerId = DialogueRow.SpeakerId == APStoryDialogueData::NarrationId ? NAME_None : DialogueRow.SpeakerId;
+		InOutState.CurrentSpeakerId = DialogueRow.SpeakerId == APStoryDialogueData::NpcSpeakerId
+			? InOutState.CurrentNpcCharacterId
+			: DialogueRow.SpeakerId == APStoryDialogueData::PlayerSpeakerId
+				? InOutState.PlayerCharacterId
+				: DialogueRow.SpeakerId;
 	}
 
 	const FAPStoryCharacterRow* NPCRow = FindCharacterRow(CharacterTable, InOutState.CurrentNpcCharacterId);

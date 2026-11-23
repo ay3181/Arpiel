@@ -15,6 +15,9 @@
 #include "Arpiel/UI/APUserWidget.h"
 #include "Arpiel/UI/APUIManagerSubsystem.h"
 #include "Arpiel/UI/Inventory/APInventoryWidget.h"
+#include "Arpiel/UI/Skill/APSkillBookWidget.h"
+#include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
+#include "Arpiel/Gameplay/Skill/APSkillActor.h"
 #include "Arpiel/Item/APQuickslotComponent.h"
 #include "Blueprint/AIBlueprintHelperLibrary.h"
 #include "EnhancedInputComponent.h"
@@ -22,40 +25,12 @@
 #include "Engine/LocalPlayer.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
+#include "InputCoreTypes.h"
 #include "InputMappingContext.h"
-#include "UObject/ConstructorHelpers.h"
-
-namespace PlayerInputAssets
-{
-	const TCHAR* MappingContext = TEXT("/Game/Arpiel/Input/IMC_Player.IMC_Player");
-	const TCHAR* BasicAttack = TEXT("/Game/Arpiel/Input/IA_Attack.IA_Attack");
-	const TCHAR* CameraZoom = TEXT("/Game/Arpiel/Input/IA_CameraZoom.IA_CameraZoom");
-	const TCHAR* ClickMove = TEXT("/Game/Arpiel/Input/IA_ClickMove.IA_ClickMove");
-	const TCHAR* Inventory = TEXT("/Game/Arpiel/Input/UI/IA_Inventory.IA_Inventory");
-	const TCHAR* ShowStatus = TEXT("/Game/Arpiel/Input/UI/IA_ShowStatus.IA_ShowStatus");
-	const TCHAR* CharacterWidget = TEXT("/Game/Arpiel/Blueprints/UI/GameScreen/CharacterStatus/WBP_Character");
-}
-
 AAPPlayerController::AAPPlayerController()
 {
 	bShowMouseCursor = true;
 	DefaultMouseCursor = EMouseCursor::Default;
-
-	static ConstructorHelpers::FObjectFinder<UInputMappingContext> MappingContextAsset(PlayerInputAssets::MappingContext);
-	static ConstructorHelpers::FObjectFinder<UInputAction> BasicAttackAsset(PlayerInputAssets::BasicAttack);
-	static ConstructorHelpers::FObjectFinder<UInputAction> CameraZoomAsset(PlayerInputAssets::CameraZoom);
-	static ConstructorHelpers::FObjectFinder<UInputAction> ClickMoveAsset(PlayerInputAssets::ClickMove);
-	static ConstructorHelpers::FObjectFinder<UInputAction> InventoryAsset(PlayerInputAssets::Inventory);
-	static ConstructorHelpers::FObjectFinder<UInputAction> ShowStatusAsset(PlayerInputAssets::ShowStatus);
-	static ConstructorHelpers::FClassFinder<UUserWidget> CharacterWidgetAsset(PlayerInputAssets::CharacterWidget);
-
-	PlayerMappingContext = MappingContextAsset.Object;
-	BasicAttackAction = BasicAttackAsset.Object;
-	CameraZoomAction = CameraZoomAsset.Object;
-	ClickMoveAction = ClickMoveAsset.Object;
-	InventoryAction = InventoryAsset.Object;
-	ShowStatusAction = ShowStatusAsset.Object;
-	CharacterWidgetClass = CharacterWidgetAsset.Class;
 }
 
 void AAPPlayerController::BeginPlay()
@@ -127,6 +102,12 @@ void AAPPlayerController::ToggleCharacterWindow()
 	OpenCharacterWindow();
 }
 
+void AAPPlayerController::ToggleSkillWindow()
+{
+	UAPUIManagerSubsystem* UIManager = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (UIManager && SkillBookWidgetClass) SkillBookWidget = Cast<UAPSkillBookWidget>(UIManager->ToggleWidget(SkillBookWidgetClass, SkillBookZOrder));
+}
+
 void AAPPlayerController::OpenCharacterWindow()
 {
 	if (IsValid(CharacterWidget) && CharacterWidget->IsInViewport())
@@ -149,19 +130,42 @@ void AAPPlayerController::SetupInputComponent()
 	Super::SetupInputComponent();
 
 	UEnhancedInputComponent* EnhancedInputComponent = CastChecked<UEnhancedInputComponent>(InputComponent);
-	EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Started, this, &AAPPlayerController::BeginBasicAttackInput);
-	EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Triggered, this, &AAPPlayerController::BasicAttack);
-	EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Completed, this, &AAPPlayerController::EndBasicAttackInput);
-	EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Canceled, this, &AAPPlayerController::EndBasicAttackInput);
-	EnhancedInputComponent->BindAction(CameraZoomAction, ETriggerEvent::Triggered, this, &AAPPlayerController::HandleCameraZoom);
-	EnhancedInputComponent->BindAction(ClickMoveAction, ETriggerEvent::Started, this, &AAPPlayerController::MoveToCursor);
-	EnhancedInputComponent->BindAction(ClickMoveAction, ETriggerEvent::Triggered, this, &AAPPlayerController::MoveToCursor);
-	EnhancedInputComponent->BindAction(InventoryAction, ETriggerEvent::Started, this, &AAPPlayerController::ToggleInventoryInput);
-	EnhancedInputComponent->BindAction(ShowStatusAction, ETriggerEvent::Started, this, &AAPPlayerController::ToggleCharacterWindowInput);
-	InputComponent->BindKey(EKeys::One, IE_Pressed, this, &ThisClass::UseQuickslot1);
-	InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &ThisClass::UseQuickslot2);
-	InputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ThisClass::UseQuickslot3);
-	InputComponent->BindKey(EKeys::Four, IE_Pressed, this, &ThisClass::UseQuickslot4);
+	if (BasicAttackAction)
+	{
+		EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Started, this, &ThisClass::BeginBasicAttackInput);
+		EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Triggered, this, &ThisClass::BasicAttack);
+		EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Completed, this, &ThisClass::EndBasicAttackInput);
+		EnhancedInputComponent->BindAction(BasicAttackAction, ETriggerEvent::Canceled, this, &ThisClass::EndBasicAttackInput);
+	}
+	if (CameraZoomAction) EnhancedInputComponent->BindAction(CameraZoomAction, ETriggerEvent::Triggered, this, &ThisClass::HandleCameraZoom);
+	if (ClickMoveAction)
+	{
+		EnhancedInputComponent->BindAction(ClickMoveAction, ETriggerEvent::Started, this, &ThisClass::MoveToCursor);
+		EnhancedInputComponent->BindAction(ClickMoveAction, ETriggerEvent::Triggered, this, &ThisClass::MoveToCursor);
+	}
+	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &ThisClass::InteractWithTreasureChest);
+	// Skill aiming: left click casts, right click / Esc cancels. These legacy key bindings must not consume
+	// the key, otherwise the Enhanced Input actions on the same mouse buttons (move / attack) would stop working.
+	InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &ThisClass::HandleRightMouseReleased).bConsumeInput = false;
+	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &ThisClass::HandleLeftMousePressed).bConsumeInput = false;
+	InputComponent->BindKey(EKeys::LeftMouseButton, IE_Released, this, &ThisClass::HandleLeftMouseReleased).bConsumeInput = false;
+	InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ThisClass::HandleCancelKeyPressed).bConsumeInput = false;
+	if (InventoryAction) EnhancedInputComponent->BindAction(InventoryAction, ETriggerEvent::Started, this, &ThisClass::ToggleInventoryInput);
+	if (ShowStatusAction) EnhancedInputComponent->BindAction(ShowStatusAction, ETriggerEvent::Started, this, &ThisClass::ToggleCharacterWindowInput);
+	if (SkillBookAction) EnhancedInputComponent->BindAction(SkillBookAction, ETriggerEvent::Started, this, &ThisClass::ToggleSkillWindowInput);
+	if (Quickslot1Action) EnhancedInputComponent->BindAction(Quickslot1Action, ETriggerEvent::Started, this, &ThisClass::UseQuickslot, 0);
+	if (Quickslot2Action) EnhancedInputComponent->BindAction(Quickslot2Action, ETriggerEvent::Started, this, &ThisClass::UseQuickslot, 1);
+	if (Quickslot3Action) EnhancedInputComponent->BindAction(Quickslot3Action, ETriggerEvent::Started, this, &ThisClass::UseQuickslot, 2);
+	if (Quickslot4Action) EnhancedInputComponent->BindAction(Quickslot4Action, ETriggerEvent::Started, this, &ThisClass::UseQuickslot, 3);
+	if (SkillQuickslot1Action) EnhancedInputComponent->BindAction(SkillQuickslot1Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 0);
+	if (SkillQuickslot2Action) EnhancedInputComponent->BindAction(SkillQuickslot2Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 1);
+	if (SkillQuickslot3Action) EnhancedInputComponent->BindAction(SkillQuickslot3Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 2);
+	if (SkillQuickslot4Action) EnhancedInputComponent->BindAction(SkillQuickslot4Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 3);
+	if (SkillQuickslot5Action) EnhancedInputComponent->BindAction(SkillQuickslot5Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 4);
+	if (SkillQuickslot6Action) EnhancedInputComponent->BindAction(SkillQuickslot6Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 5);
+	if (SkillQuickslot7Action) EnhancedInputComponent->BindAction(SkillQuickslot7Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 6);
+	if (SkillQuickslot8Action) EnhancedInputComponent->BindAction(SkillQuickslot8Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 7);
+	if (UltimateSkillAction) EnhancedInputComponent->BindAction(UltimateSkillAction, ETriggerEvent::Started, this, &ThisClass::UseUltimateSkill);
 }
 
 void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
@@ -174,6 +178,10 @@ void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
 
 void AAPPlayerController::MoveToCursor(const FInputActionValue& Value)
 {
+	if (IsMouseReservedForSkill())
+	{
+		return;
+	}
 	if (const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()); PlayerCharacter && !PlayerCharacter->CanMove())
 	{
 		return;
@@ -186,8 +194,38 @@ void AAPPlayerController::MoveToCursor(const FInputActionValue& Value)
 	}
 }
 
+void AAPPlayerController::InteractWithTreasureChest()
+{
+	// Right click while aiming = cancel the skill (and nothing else for this click).
+	if (IsAimingSkill())
+	{
+		CancelSkillAiming();
+		bSuppressRightMouseUntilRelease = true;
+		return;
+	}
+
+	if (const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()); PlayerCharacter && !PlayerCharacter->CanMove())
+	{
+		return;
+	}
+
+	FHitResult ChestHit;
+	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit))
+	{
+		if (AAPTreasureChest* Chest = Cast<AAPTreasureChest>(ChestHit.GetActor()))
+		{
+			Chest->Interact(GetPawn());
+		}
+	}
+}
+
 void AAPPlayerController::BeginBasicAttackInput(const FInputActionValue& Value)
 {
+	if (IsMouseReservedForSkill())
+	{
+		return;
+	}
+
 	if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
 	{
 		PlayerCharacter->SetBasicAttackInputHeld(true);
@@ -213,18 +251,151 @@ void AAPPlayerController::ToggleCharacterWindowInput(const FInputActionValue&)
 {
 	ToggleCharacterWindow();
 }
-void AAPPlayerController::UseQuickslot1() { UseQuickslot(0); }
-void AAPPlayerController::UseQuickslot2() { UseQuickslot(1); }
-void AAPPlayerController::UseQuickslot3() { UseQuickslot(2); }
-void AAPPlayerController::UseQuickslot4() { UseQuickslot(3); }
-void AAPPlayerController::UseQuickslot(int32 QuickslotIndex)
+void AAPPlayerController::ToggleSkillWindowInput(const FInputActionValue&)
+{
+	ToggleSkillWindow();
+}
+void AAPPlayerController::UseQuickslot(const FInputActionValue&, const int32 QuickslotIndex)
 {
 	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
 		if (UAPQuickslotComponent* Quickslots = APState->GetQuickslots()) Quickslots->UseSlot(QuickslotIndex);
 }
+void AAPPlayerController::UseSkillQuickslot(const FInputActionValue&, const int32 QuickslotIndex)
+{
+	if (AAPPlayerState* State = GetPlayerState<AAPPlayerState>()) if (UAPSkillQuickslotComponent* Quickslots = State->GetSkillQuickslots()) if (const FName SkillId = Quickslots->GetSkill(QuickslotIndex); !SkillId.IsNone()) BeginSkillAiming(SkillId);
+}
+void AAPPlayerController::UseUltimateSkill(const FInputActionValue&)
+{
+	if (AAPPlayerState* State = GetPlayerState<AAPPlayerState>()) if (UAPSkillQuickslotComponent* Quickslots = State->GetSkillQuickslots()) if (const FName SkillId = Quickslots->GetUltimateSkill(); !SkillId.IsNone()) BeginSkillAiming(SkillId);
+}
+
+void AAPPlayerController::BeginSkillAiming(FName SkillId)
+{
+	if (SkillId.IsNone())
+	{
+		return;
+	}
+
+	// Same key again = cancel.
+	if (AimingSkillId == SkillId)
+	{
+		CancelSkillAiming();
+		return;
+	}
+
+	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	if (!APPlayerState || !GetPawn())
+	{
+		return;
+	}
+
+	// Don't enter aiming for a skill that can't be cast anyway.
+	if (!APPlayerState->CanUseSkill(SkillId))
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 3.0f, FColor::Yellow, FString::Printf(TEXT("[Skill] %s not ready: cooldown %.1fs, mana %.0f/%.0f"),
+				*SkillId.ToString(), APPlayerState->GetSkillCooldownRemaining(SkillId), APPlayerState->GetMana(), APPlayerState->GetSkillManaCost(SkillId)));
+		}
+		return;
+	}
+
+	// Stop a held basic attack so it doesn't keep firing while aiming.
+	if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
+	{
+		PlayerCharacter->SetBasicAttackInputHeld(false);
+	}
+
+	// Another skill key while aiming simply switches to that skill.
+	AimingSkillId = SkillId;
+}
+
+void AAPPlayerController::CancelSkillAiming()
+{
+	AimingSkillId = NAME_None;
+}
+
+void AAPPlayerController::ConfirmSkillAiming()
+{
+	const FName SkillId = AimingSkillId;
+	AimingSkillId = NAME_None;
+	if (!SkillId.IsNone())
+	{
+		// DebugSkill reads the mouse point right now, which is exactly where the preview was drawn.
+		DebugSkill(SkillId);
+	}
+}
+
+void AAPPlayerController::HandleLeftMousePressed()
+{
+	if (!IsAimingSkill())
+	{
+		return;
+	}
+	bSuppressLeftMouseUntilRelease = true;
+	ConfirmSkillAiming();
+}
+
+void AAPPlayerController::HandleLeftMouseReleased()
+{
+	bSuppressLeftMouseUntilRelease = false;
+}
+
+void AAPPlayerController::HandleRightMouseReleased()
+{
+	bSuppressRightMouseUntilRelease = false;
+}
+
+void AAPPlayerController::HandleCancelKeyPressed()
+{
+	CancelSkillAiming();
+}
+
+bool AAPPlayerController::IsMouseReservedForSkill() const
+{
+	return IsAimingSkill() || bSuppressLeftMouseUntilRelease || bSuppressRightMouseUntilRelease;
+}
+
+void AAPPlayerController::DrawSkillAimPreview()
+{
+	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	APawn* PlayerPawn = GetPawn();
+	FAPSkillDataRow Skill;
+	if (!APPlayerState || !PlayerPawn || !APPlayerState->GetSkillData(AimingSkillId, Skill))
+	{
+		CancelSkillAiming();
+		return;
+	}
+
+	// Mana dropped, died, etc. while aiming.
+	if (!APPlayerState->CanUseSkill(AimingSkillId))
+	{
+		CancelSkillAiming();
+		return;
+	}
+
+	FVector Target;
+	if (!GetSkillTargetLocation(Skill.Range, Target))
+	{
+		return;
+	}
+
+	const AAPSkillActor* Previewer = Skill.SkillActorClass
+		? Skill.SkillActorClass->GetDefaultObject<AAPSkillActor>()
+		: GetDefault<AAPSkillActor>();
+	if (Previewer)
+	{
+		Previewer->DrawAimPreview(GetWorld(), PlayerPawn, Target, Skill);
+	}
+}
 
 void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 {
+	if (IsMouseReservedForSkill())
+	{
+		return;
+	}
+
 	if (!GetWorld() || GetWorld()->GetTimeSeconds() < NextBasicAttackTime)
 	{
 		return;
@@ -232,13 +403,12 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 
 	APawn* PlayerPawn = GetPawn();
 	FHitResult ChestHit;
-	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit))
+	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit)
+		&& Cast<AAPTreasureChest>(ChestHit.GetActor()))
 	{
-		if (AAPTreasureChest* Chest = Cast<AAPTreasureChest>(ChestHit.GetActor()))
-		{
-			Chest->Interact(PlayerPawn);
-			return; // A chest click never becomes an attack or a movement command.
-		}
+		// Right-click opens the chest through InteractWithTreasureChest; do not
+		// also fire a basic attack if the same mouse button is mapped to one.
+		return;
 	}
 
 	FHitResult HitResult;
@@ -288,6 +458,12 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 void AAPPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+
+	// The aim preview follows the mouse every frame until left click (cast) or right click / Esc (cancel).
+	if (IsAimingSkill())
+	{
+		DrawSkillAimPreview();
+	}
 
 	// Keep turning toward the mouse during a swing and between swings while the attack input is held.
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
@@ -370,6 +546,25 @@ void AAPPlayerController::DebugSkill(FName SkillId)
 	{
 		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Yellow, FString::Printf(TEXT("[DebugSkill] %s not ready: cooldown %.1fs, mana %.0f/%.0f"),
 			*SkillId.ToString(), APPlayerState->GetSkillCooldownRemaining(SkillId), APPlayerState->GetMana(), Cost));
+		return;
+	}
+
+	// Skills with their own actor (flower field, crane, ...) run their logic there.
+	if (Skill.SkillActorClass)
+	{
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = this;
+		SpawnParams.Instigator = PlayerPawn;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AAPSkillActor* SkillActor = World->SpawnActor<AAPSkillActor>(Skill.SkillActorClass, PlayerPawn->GetActorLocation(), FRotator::ZeroRotator, SpawnParams))
+		{
+			SkillActor->InitSkill(SkillId, APPlayerState, Center);
+		}
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Cyan, FString::Printf(TEXT("[DebugSkill] %s cast (actor %s) | mana -%.0f (%.0f left) | CD %.1fs"),
+				*SkillId.ToString(), *Skill.SkillActorClass->GetName(), Cost, APPlayerState->GetMana(), APPlayerState->GetSkillCooldown(SkillId)));
+		}
 		return;
 	}
 

@@ -31,32 +31,46 @@ void UAPInventoryGridWidget::SetInventoryComponent(UAPInventoryComponent* InInve
 void UAPInventoryGridWidget::SetActiveCategory(EAPItemCategory NewCategory) { ActiveCategory = NewCategory; CurrentPage = 0; RefreshSlots(); }
 void UAPInventoryGridWidget::PreviousPage() { CurrentPage = FMath::Max(0, CurrentPage - 1); RefreshSlots(); }
 void UAPInventoryGridWidget::NextPage() { CurrentPage = FMath::Min(GetPageCount() - 1, CurrentPage + 1); RefreshSlots(); }
-void UAPInventoryGridWidget::RefreshSlots()
+void UAPInventoryGridWidget::EnsureSlotWidgets()
 {
-	if (!SlotGrid) return;
+	// Rebuild only when the page layout or slot class changed; normal inventory updates reuse the widgets.
+	const bool bLayoutValid = SlotWidgets.Num() == SlotsPerPage && SlotGrid->GetChildrenCount() == SlotsPerPage
+		&& (SlotWidgets.IsEmpty() || (SlotWidgets[0] && SlotWidgets[0]->GetClass() == SlotWidgetClass.Get()));
+	if (bLayoutValid) return;
 	SlotGrid->ClearChildren();
-	if (!Inventory.IsValid()) return;
-	if (!SlotWidgetClass)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("Inventory grid has no SlotWidgetClass. Assign WBP_InventorySlot in WBP_InventoryGrid Class Defaults."));
-		return;
-	}
-	CurrentPage = FMath::Clamp(CurrentPage, 0, GetPageCount() - 1);
-	const int32 Capacity = Inventory->GetSlotCapacity(ActiveCategory);
-	const int32 FirstSlotIndex = CurrentPage * SlotsPerPage;
+	SlotWidgets.Reset();
 	for (int32 LocalIndex = 0; LocalIndex < SlotsPerPage; ++LocalIndex)
 	{
-		const int32 SlotIndex = FirstSlotIndex + LocalIndex;
-		const bool bAvailable = SlotIndex < Capacity;
 		UAPInventorySlotWidget* SlotWidget = CreateWidget<UAPInventorySlotWidget>(this, SlotWidgetClass);
-		if (!SlotWidget) continue;
-		SlotWidget->SetSlotData(ActiveCategory, SlotIndex, bAvailable ? Inventory->GetSlot(ActiveCategory, SlotIndex) : FAPItemSlot(), bAvailable);
+		if (!SlotWidget) { SlotGrid->ClearChildren(); SlotWidgets.Reset(); return; }
 		SlotWidget->OnSlotSelected.AddUObject(this, &ThisClass::HandleSlotSelected);
 		if (UUniformGridSlot* GridSlot = SlotGrid->AddChildToUniformGrid(SlotWidget, LocalIndex / FMath::Max(1, SlotColumns), LocalIndex % FMath::Max(1, SlotColumns)))
 		{
 			GridSlot->SetHorizontalAlignment(HAlign_Center);
 			GridSlot->SetVerticalAlignment(VAlign_Center);
 		}
+		SlotWidgets.Add(SlotWidget);
+	}
+}
+void UAPInventoryGridWidget::RefreshSlots()
+{
+	if (!SlotGrid) return;
+	if (!Inventory.IsValid()) { SlotGrid->ClearChildren(); SlotWidgets.Reset(); return; }
+	if (!SlotWidgetClass)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Inventory grid has no SlotWidgetClass. Assign WBP_InventorySlot in WBP_InventoryGrid Class Defaults."));
+		return;
+	}
+	EnsureSlotWidgets();
+	CurrentPage = FMath::Clamp(CurrentPage, 0, GetPageCount() - 1);
+	const int32 Capacity = Inventory->GetSlotCapacity(ActiveCategory);
+	const int32 FirstSlotIndex = CurrentPage * SlotsPerPage;
+	for (int32 LocalIndex = 0; LocalIndex < SlotWidgets.Num(); ++LocalIndex)
+	{
+		const int32 SlotIndex = FirstSlotIndex + LocalIndex;
+		const bool bAvailable = SlotIndex < Capacity;
+		if (UAPInventorySlotWidget* SlotWidget = SlotWidgets[LocalIndex])
+			SlotWidget->SetSlotData(ActiveCategory, SlotIndex, bAvailable ? Inventory->GetSlot(ActiveCategory, SlotIndex) : FAPItemSlot(), bAvailable);
 	}
 	UpdatePagination();
 }

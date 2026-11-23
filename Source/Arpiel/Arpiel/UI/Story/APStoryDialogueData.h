@@ -82,7 +82,7 @@ struct FAPStoryDialogueRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
 	FName PlayerExpressionId;
 
-	/** Blank keeps the prior speaker. Use Narration to intentionally clear the speaker name. */
+	/** Blank keeps the prior speaker. Use NPC or Player to select the current character on that side. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|State")
 	FName SpeakerId;
 
@@ -97,11 +97,28 @@ struct FAPStoryDialogueRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue", meta = (MultiLine = "true"))
 	FText DialogueText;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
-	float AutoAdvanceSeconds = 0.0f;
+	/** Optional explicit destination after this line. Blank continues to the next Order. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FName NextRow;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
-	FName EventId;
+	/** Up to three player choices. A choice is shown only when both its text and target row are set. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FText Choice1Text;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FName Choice1NextRow;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FText Choice2Text;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FName Choice2NextRow;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FText Choice3Text;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
+	FName Choice3NextRow;
 };
 
 /** State retained by the story controller while it walks dialogue rows. */

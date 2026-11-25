@@ -64,7 +64,7 @@ UAPProgressionSettings::UAPProgressionSettings()
 	PlayerMaxHealthCurve = FAPLevelStatCurve(640.0f, 123.0f);  // Lv60 7897
 	PlayerAttackCurve    = FAPLevelStatCurve(120.0f, 11.51f);  // Lv60 799
 	PlayerDefenseCurve   = FAPLevelStatCurve(49.0f, 9.32f);    // Lv60 598
-	PlayerMaxManaCurve   = FAPLevelStatCurve(500.0f, 76.275f); // Lv60 5000
+	PlayerMaxManaCurve   = FAPLevelStatCurve(300.0f, 45.763f); // Lv60 3000 (2026-11-23: 500->5000 -> 300->3000)
 
 	// Regions: 10 of every 12 levels from main quests, the rest from monsters.
 	auto AddRegion = [this](const TCHAR* Name, int32 Start, int32 End, float QuestLevels, float GearPower, float GearMaxMana, float AccessoryCrit, float WeaponCritDamage)
@@ -82,12 +82,12 @@ UAPProgressionSettings::UAPProgressionSettings()
 	// Every region is 25% stronger at +0. With the enhancement curve below,
 	// previous-region +10 == next-region +0 and +12 ~= next-region +2~3.
 	// Same numbers as Reference/ItemDataTables/DT_Equipment.csv.
-	AddRegion(TEXT("Region 1"), 1, 13, 10.0f, 5500.0f, 287.0f, 2.0f, 6.0f);
-	AddRegion(TEXT("Region 2"), 13, 25, 10.0f, 6875.0f, 562.0f, 3.0f, 9.0f);
-	AddRegion(TEXT("Region 3"), 25, 36, 9.0f, 8594.0f, 813.0f, 4.0f, 12.0f);
-	AddRegion(TEXT("Region 4"), 36, 48, 10.0f, 10742.0f, 1088.0f, 5.0f, 15.0f);
-	AddRegion(TEXT("Region 5"), 48, 60, 10.0f, 13428.0f, 1363.0f, 6.0f, 18.0f);
-	AddRegion(TEXT("Endgame"), 60, 60, 0.0f, 16785.0f, 1500.0f, 8.0f, 24.0f);
+	AddRegion(TEXT("Region 1"), 1, 13, 10.0f, 5500.0f, 86.0f, 2.0f, 6.0f);
+	AddRegion(TEXT("Region 2"), 13, 25, 10.0f, 6875.0f, 169.0f, 3.0f, 9.0f);
+	AddRegion(TEXT("Region 3"), 25, 36, 9.0f, 8594.0f, 244.0f, 4.0f, 12.0f);
+	AddRegion(TEXT("Region 4"), 36, 48, 10.0f, 10742.0f, 326.0f, 5.0f, 15.0f);
+	AddRegion(TEXT("Region 5"), 48, 60, 10.0f, 13428.0f, 409.0f, 6.0f, 18.0f);
+	AddRegion(TEXT("Endgame"), 60, 60, 0.0f, 16785.0f, 450.0f, 8.0f, 24.0f);
 
 	// Weapon > Head = Top = Bottom = Shoes > Accessory
 	EquipmentSlotWeights = { 0.30f, 0.15f, 0.15f, 0.15f, 0.15f, 0.10f };
@@ -97,20 +97,21 @@ UAPProgressionSettings::UAPProgressionSettings()
 	EquipmentEnhancementMultipliers = { 1.000f, 1.015f, 1.030f, 1.055f, 1.075f, 1.095f, 1.125f, 1.150f, 1.175f, 1.215f, 1.250f, 1.280f, 1.310f };
 
 	// Hit counts are for the player's BASIC attack at equal level; skills are expected to do most of the work.
-	NormalEnemy.BasicHitsToKill = 20.0f;
-	NormalEnemy.HitPercentOfPlayerHealth = 4.0f;
+	// 2026-11-24 lowered (was 20/100/300 hits, 4/7/10% HP per hit): packs of 5+ normals killed geared players in ~6s.
+	NormalEnemy.BasicHitsToKill = 8.0f;
+	NormalEnemy.HitPercentOfPlayerHealth = 2.0f;
 	NormalEnemy.DefenseRatio = 0.4f;
 	NormalEnemy.SkillDamageMultiplier = 2.0f;
 	NormalEnemy.ExperienceRewardRatio = 0.005f;
 
-	EliteEnemy.BasicHitsToKill = 100.0f;
-	EliteEnemy.HitPercentOfPlayerHealth = 7.0f;
+	EliteEnemy.BasicHitsToKill = 50.0f;
+	EliteEnemy.HitPercentOfPlayerHealth = 4.5f;
 	EliteEnemy.DefenseRatio = 0.6f;
 	EliteEnemy.SkillDamageMultiplier = 2.5f;
 	EliteEnemy.ExperienceRewardRatio = 0.03f;
 
-	BossEnemy.BasicHitsToKill = 300.0f;
-	BossEnemy.HitPercentOfPlayerHealth = 10.0f;
+	BossEnemy.BasicHitsToKill = 180.0f;
+	BossEnemy.HitPercentOfPlayerHealth = 7.0f;
 	BossEnemy.DefenseRatio = 0.8f;
 	BossEnemy.SkillDamageMultiplier = 3.0f;
 	BossEnemy.ExperienceRewardRatio = 0.15f;

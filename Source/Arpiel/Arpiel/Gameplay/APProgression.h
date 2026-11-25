@@ -43,7 +43,7 @@ enum class EAPEnemyRank : uint8
 	Boss   UMETA(DisplayName = "보스 (Boss)")
 };
 
-/** How tough an enemy looks within its rank. Scales MaxHealth only (Frail ~15 hits / Standard ~20 / Sturdy ~25 for Normal). */
+/** How tough an enemy looks within its rank. Scales MaxHealth only (Frail ~6 hits / Standard ~8 / Sturdy ~10 for Normal). */
 UENUM(BlueprintType)
 enum class EAPEnemyToughness : uint8
 {
@@ -82,11 +82,11 @@ struct ARPIEL_API FAPEnemyRankStats
 
 	/** Basic attacks the expected same-level player needs to kill a Standard enemy of this rank. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy Rank", meta = (ClampMin = "1.0"))
-	float BasicHitsToKill = 20.0f;
+	float BasicHitsToKill = 8.0f;
 
 	/** One basic attack of this enemy removes this % of the expected player's MaxHealth (after defense). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy Rank", meta = (ClampMin = "0.0"))
-	float HitPercentOfPlayerHealth = 4.0f;
+	float HitPercentOfPlayerHealth = 2.0f;
 
 	/** Enemy DEF = DefenseLevelFactor(EnemyLevel) * DefenseRatio. 0.4 -> takes ~71% damage, 0.8 -> ~56%. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy Rank", meta = (ClampMin = "0.0"))
@@ -131,7 +131,7 @@ struct ARPIEL_API FAPRegionData
 
 	/** MaxMana of a full 6-piece +0 set (= 15% of base MaxMana at the region's middle level). Not part of combat power. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Region", meta = (ClampMin = "0.0"))
-	float GearMaxMana = 287.0f;
+	float GearMaxMana = 86.0f;
 
 	/** CriticalChance (%) of this region's +0 accessory. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Region", meta = (ClampMin = "0.0"))

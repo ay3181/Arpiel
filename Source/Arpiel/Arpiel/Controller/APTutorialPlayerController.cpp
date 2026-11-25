@@ -1,5 +1,21 @@
 #include "Arpiel/Controller/APTutorialPlayerController.h"
 
+#include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
+#include "UObject/ConstructorHelpers.h"
+
+AAPTutorialPlayerController::AAPTutorialPlayerController()
+{
+	// BP_PlayerController owns the project's editor-assigned input actions and HUD classes.
+	// This native child cannot inherit those Blueprint defaults directly, so use its CDO as the source.
+	static ConstructorHelpers::FClassFinder<AAPPlayerController> PlayerControllerBlueprint(
+		TEXT("/Game/Arpiel/Blueprints/Controller/BP_PlayerController"));
+	if (PlayerControllerBlueprint.Class)
+	{
+		CopyConfiguredDefaultsFrom(*PlayerControllerBlueprint.Class->GetDefaultObject<AAPPlayerController>());
+	}
+}
+
 void AAPTutorialPlayerController::SetTutorialBasicAttackUnlocked(const bool bUnlocked)
 {
 	bBasicAttackUnlocked = bUnlocked;
@@ -8,9 +24,56 @@ void AAPTutorialPlayerController::SetTutorialBasicAttackUnlocked(const bool bUnl
 void AAPTutorialPlayerController::SetTutorialSkillsUnlocked(const bool bUnlocked)
 {
 	bSkillsUnlocked = bUnlocked;
-	if (!bSkillsUnlocked)
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+	{
+		APState->SetSkillUnlocksEnabled(bSkillsUnlocked);
+	}
+	if (bSkillsUnlocked)
+	{
+		// Tutorial startup clears the normal game's automatic registrations.
+		// Restore every currently usable skill when this tutorial step is complete.
+		if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+		{
+			if (UAPSkillQuickslotComponent* Quickslots = APState->GetSkillQuickslots())
+			{
+				for (const FName& SkillId : APState->GetAllSkillIds())
+				{
+					Quickslots->AssignFirstEmpty(SkillId);
+				}
+			}
+		}
+	}
+	else
 	{
 		CancelSkillAiming();
+	}
+}
+
+void AAPTutorialPlayerController::BeginPlayingState()
+{
+	Super::BeginPlayingState();
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+	{
+		APState->SetSkillUnlocksEnabled(bSkillsUnlocked);
+	}
+	if (!bSkillsUnlocked)
+	{
+		ClearTutorialSkillQuickslots();
+	}
+}
+
+void AAPTutorialPlayerController::ClearTutorialSkillQuickslots()
+{
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+	{
+		if (UAPSkillQuickslotComponent* Quickslots = APState->GetSkillQuickslots())
+		{
+			for (int32 SlotIndex = 0; SlotIndex < UAPSkillQuickslotComponent::SlotCount; ++SlotIndex)
+			{
+				Quickslots->ClearSlot(SlotIndex);
+			}
+			Quickslots->ClearUltimateSlot();
+		}
 	}
 }
 

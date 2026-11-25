@@ -33,6 +33,40 @@ AAPPlayerController::AAPPlayerController()
 	DefaultMouseCursor = EMouseCursor::Default;
 }
 
+void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& Source)
+{
+	PlayerMappingContext = Source.PlayerMappingContext;
+	BasicAttackAction = Source.BasicAttackAction;
+	CameraZoomAction = Source.CameraZoomAction;
+	ClickMoveAction = Source.ClickMoveAction;
+	InventoryAction = Source.InventoryAction;
+	ShowStatusAction = Source.ShowStatusAction;
+	SkillBookAction = Source.SkillBookAction;
+	Quickslot1Action = Source.Quickslot1Action;
+	Quickslot2Action = Source.Quickslot2Action;
+	Quickslot3Action = Source.Quickslot3Action;
+	Quickslot4Action = Source.Quickslot4Action;
+	SkillQuickslot1Action = Source.SkillQuickslot1Action;
+	SkillQuickslot2Action = Source.SkillQuickslot2Action;
+	SkillQuickslot3Action = Source.SkillQuickslot3Action;
+	SkillQuickslot4Action = Source.SkillQuickslot4Action;
+	SkillQuickslot5Action = Source.SkillQuickslot5Action;
+	SkillQuickslot6Action = Source.SkillQuickslot6Action;
+	SkillQuickslot7Action = Source.SkillQuickslot7Action;
+	SkillQuickslot8Action = Source.SkillQuickslot8Action;
+	UltimateSkillAction = Source.UltimateSkillAction;
+	TownHUDClass = Source.TownHUDClass;
+	DungeonHUDClass = Source.DungeonHUDClass;
+	GameScreenZOrder = Source.GameScreenZOrder;
+	InventoryWidgetClass = Source.InventoryWidgetClass;
+	InventoryZOrder = Source.InventoryZOrder;
+	SkillBookWidgetClass = Source.SkillBookWidgetClass;
+	SkillBookZOrder = Source.SkillBookZOrder;
+	CharacterWidgetClass = Source.CharacterWidgetClass;
+	CharacterWindowZOrder = Source.CharacterWindowZOrder;
+	BasicAttackCooldown = Source.BasicAttackCooldown;
+}
+
 void AAPPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -413,6 +447,7 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 
 	FHitResult HitResult;
 	TArray<TEnumAsByte<EObjectTypeQuery>> ObjectTypes;
+	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_GameTraceChannel2));
 	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
 	const bool bHasTarget = GetHitResultUnderCursorForObjects(ObjectTypes, false, HitResult);
 	AActor* Target = bHasTarget ? HitResult.GetActor() : nullptr;
@@ -485,6 +520,7 @@ bool AAPPlayerController::GetCursorAimLocation(FVector& OutLocation) const
 {
 	FHitResult HitResult;
 	TArray<TEnumAsByte<EObjectTypeQuery>> ObjectTypes;
+	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_GameTraceChannel2));
 	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
 	if (GetHitResultUnderCursorForObjects(ObjectTypes, false, HitResult) && HitResult.GetActor() && HitResult.GetActor() != GetPawn())
 	{
@@ -697,12 +733,12 @@ int32 AAPPlayerController::ApplySkillAreaHit(FName SkillId, const FVector& Cente
 		return 0;
 	}
 
-	// Vertical capsule so the area is a "cylinder" on the floor: enemies of any height whose capsule touches the circle get hit.
+	// Vertical capsule so the area is a "cylinder" on the floor: enemies of any height whose hit capsule touches the circle get hit.
 	const float HalfHeight = Radius + 200.0f;
 	const FVector QueryCenter = Center + FVector(0.0f, 0.0f, 100.0f);
 	TArray<FOverlapResult> Overlaps;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(APSkillArea), false, GetPawn());
-	World->OverlapMultiByObjectType(Overlaps, QueryCenter, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+	World->OverlapMultiByObjectType(Overlaps, QueryCenter, FQuat::Identity, FCollisionObjectQueryParams(ECC_GameTraceChannel2),
 		FCollisionShape::MakeCapsule(Radius, HalfHeight), Params);
 
 	TArray<AEnemyBase*> Enemies;

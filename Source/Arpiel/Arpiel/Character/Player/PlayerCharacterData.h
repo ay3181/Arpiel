@@ -11,7 +11,7 @@ class UTexture2D;
 
 /**
  * One selectable player character and their level-one base combat stats.
- * The Initial* values are divided by the shared Lv1 curve (HP 640 / MP 500 / ATK 120 / DEF 49)
+ * The Initial* values are divided by the shared Lv1 curve (HP 640 / MP 300 / ATK 120 / DEF 49)
  * and that ratio is applied at every level, so a character keeps its identity while growing on the curve.
  *
  * Create the table with this row type and use the row name as the stable
@@ -41,7 +41,7 @@ struct ARPIEL_API FPlayerCharacterDataRow : public FTableRowBase
 
 	/** Starting maximum and current MP at level 1. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
-	float InitialMana = 500.0f;
+	float InitialMana = 300.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stats", meta = (ClampMin = "0.0"))
 	float InitialPhysicalAttack = 120.0f;

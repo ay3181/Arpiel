@@ -320,10 +320,20 @@ bool AAPPlayerState::CanUseSkill(FName SkillId) const
 	if (!Skill || !IsSkillUnlocked(SkillId) || IsDead() || GetSkillCooldownRemaining(SkillId) > 0.0f) return false;
 	return Skill->bIsUltimate ? IsUltimateGaugeFull() : GetMana() >= GetSkillManaCost(SkillId);
 }
+void AAPPlayerState::SetSkillUnlocksEnabled(const bool bEnabled)
+{
+	if (bSkillUnlocksEnabled == bEnabled) return;
+	bSkillUnlocksEnabled = bEnabled;
+	if (!bSkillUnlocksEnabled && SkillQuickslots)
+	{
+		// Existing slots must disappear along with the skill-book unlock state.
+		SkillQuickslots->RemoveUnavailableSkills();
+	}
+}
 bool AAPPlayerState::IsSkillUnlocked(FName SkillId) const
 {
 	const FAPSkillDataRow* Skill = FindSkill(SkillId);
-	return Skill && IsSkillAvailableForClass(SkillId) && GetCharacterLevel() >= FMath::Max(1, Skill->RequiredLevel);
+	return bSkillUnlocksEnabled && Skill && IsSkillAvailableForClass(SkillId) && GetCharacterLevel() >= FMath::Max(1, Skill->RequiredLevel);
 }
 bool AAPPlayerState::IsSkillAvailableForClass(FName SkillId) const
 {
@@ -383,20 +393,20 @@ void AAPPlayerState::RefundSkill(FName SkillId, float ManaRefundRatio, float Coo
 		*EndTime = CooldownStartTime + *Duration;
 	}
 }
-float AAPPlayerState::RollSkillHitDamage(FName SkillId, bool& bOutCritical) const
+float AAPPlayerState::RollSkillHitDamage(FName SkillId, bool& bOutCritical, float HitScale) const
 {
 	bOutCritical = false;
 	const FAPSkillDataRow* Skill = FindSkill(SkillId);
 	if (!Skill || !Attributes) return 0.0f;
 	const float Attack = Skill->DamageAttribute == EAPSkillDamageAttribute::Magic ? Attributes->GetMagicAttack() : Attributes->GetPhysicalAttack();
-	const float PerHitMultiplier = Skill->DamageMultiplierPercent / FMath::Max(1, Skill->HitCount);
+	const float PerHitMultiplier = Skill->DamageMultiplierPercent / FMath::Max(1, Skill->HitCount) * FMath::Max(0.0f, HitScale);
 	return UAPProgressionLibrary::RollHitDamage(Attack, PerHitMultiplier, Attributes->GetCriticalChance(), Attributes->GetCriticalDamage(), bOutCritical);
 }
-float AAPPlayerState::ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCritical)
+float AAPPlayerState::ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCritical, float HitScale)
 {
 	bOutCritical = false;
 	if (!Target || IsDead()) return 0.0f;
-	const float RawDamage = RollSkillHitDamage(SkillId, bOutCritical);
+	const float RawDamage = RollSkillHitDamage(SkillId, bOutCritical, HitScale);
 	if (RawDamage <= 0.0f) return 0.0f;
 	// The controller is passed as instigator so enemies credit EXP to this player on kill.
 	const float FinalDamage = UGameplayStatics::ApplyDamage(Target, RawDamage, GetPlayerController(), GetPawn(), nullptr);

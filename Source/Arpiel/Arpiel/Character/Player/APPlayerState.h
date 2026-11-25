@@ -84,6 +84,9 @@ public:
 	/** Remaining / total of the running cooldown (0..1). Uses the duration fixed at cast time, so gear swaps don't make the bar jump. */
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") float GetSkillCooldownPercent(FName SkillId) const;
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool CanUseSkill(FName SkillId) const;
+	/** Temporarily hides all otherwise level-eligible skills. Used by tutorial-only flow. */
+	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") void SetSkillUnlocksEnabled(bool bEnabled);
+	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool AreSkillUnlocksEnabled() const { return bSkillUnlocksEnabled; }
 	/** Level reached AND the skill belongs to this player's class. */
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") bool IsSkillUnlocked(FName SkillId) const;
 	/** True if the skill is common (RequiredClass None), matches this player's class, or the player's class is still None. */
@@ -105,10 +108,13 @@ public:
 	 * CooldownRatio 0.5 = the cooldown that started at commit becomes half as long (only shortens, never lengthens).
 	 */
 	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") void RefundSkill(FName SkillId, float ManaRefundRatio, float CooldownRatio);
-	/** Rolls one hit of the skill (total multiplier / HitCount, crit included) before target defense. */
-	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") float RollSkillHitDamage(FName SkillId, bool& bOutCritical) const;
-	/** Applies one hit to Target. Call from the animation's hit Notify once per hit. Returns damage dealt. */
-	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") float ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCritical);
+	/**
+	 * Rolls one hit of the skill (total multiplier / HitCount, crit included) before target defense.
+	 * HitScale multiplies that one hit (e.g. 6 = a finisher worth 6 normal hits). Default 1.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") float RollSkillHitDamage(FName SkillId, bool& bOutCritical, float HitScale = 1.0f) const;
+	/** Applies one hit to Target. Call from the animation's hit Notify once per hit. Returns damage dealt. HitScale: see RollSkillHitDamage. */
+	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") float ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCritical, float HitScale = 1.0f);
 	/** Basic attack = 100% of the class's attack (Ninja/Healer Physical, Mage/Summoner Magic, None = higher one) with crit. */
 	UFUNCTION(BlueprintCallable, Category = "RPG|Skill") float RollBasicAttackDamage(bool& bOutCritical) const;
 
@@ -146,6 +152,8 @@ protected:
 
 	/** DataTable using FAPSkillDataRow. Row name = skill ID. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill") TObjectPtr<UDataTable> SkillDataTable;
+	/** Normal maps leave this enabled. The tutorial controller disables it until its skill lesson completes. */
+	bool bSkillUnlocksEnabled = true;
 	/** Filled by defeating monsters. Ultimate rows consume this instead of MP. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "0.0", ClampMax = "100.0")) float UltimateGauge = 0.0f;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "1.0")) float UltimateGaugeMaximum = 100.0f;

@@ -17,7 +17,7 @@ struct FAPStoryCharacterRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character")
 	FText DisplayName;
 
-	/** Informational column for authoring: Left or Right. The dialogue resolver infers side from PlayerCharacterId. */
+	/** Authored facing direction: Left or Right. Right-facing characters are mirrored when placed in the NPC slot. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Character")
 	FName DefaultSide;
 

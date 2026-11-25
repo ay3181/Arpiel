@@ -8,6 +8,7 @@
 class UAnimMontage;
 class UAPEnemyNameplateComponent;
 class UAPDamageNumberComponent;
+class UCapsuleComponent;
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEnemyHealthChanged, float /* NewHealth */, float /* NewMaxHealth */);
 
@@ -23,11 +24,19 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
+	/** Query-only combat target. This can be larger than the movement capsule without affecting navigation or blocking. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Collision")
+	UCapsuleComponent* GetHitCapsule() const { return HitCapsule; }
+
 	UFUNCTION(BlueprintPure, Category = "Enemy|AI")
 	APawn* GetCurrentTarget() const { return CurrentTarget; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|AI")
 	bool HasTarget() const { return CurrentTarget != nullptr; }
+
+	/** Starts combat with Target immediately, bypassing this enemy's sight range. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|AI")
+	void EngageTarget(APawn* Target);
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|AI")
 	bool IsReturningHome() const { return bIsReturningHome; }
@@ -82,6 +91,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
 	void ApplyBasicAttackDamage();
 
+	/**
+	 * Applies one hit of the current basic attack without consuming its hit opportunity.
+	 * Call this from every EnemyMultiHit animation notify in a multi-hit attack.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
+	void ApplyMultiHitAttackDamage(float DamageMultiplier = 1.0f);
+
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
 	void FinishBasicAttack();
 
@@ -95,6 +111,10 @@ public:
 	void OnEnemyDied(AController* Killer);
 
 protected:
+	/** Independent hit target used by player attacks and skills. Edit its Shape in child Blueprints; it never blocks movement. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Collision")
+	TObjectPtr<UCapsuleComponent> HitCapsule;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats")
 	FText EnemyDisplayName;
 
@@ -183,6 +203,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI")
 	bool bReturnToHome = true;
 
+	/** When damaged, alert other living enemies inside this radius to attack the same player. Set to 0 to disable pack aggro. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI|Pack Aggro", meta = (ClampMin = "0.0"))
+	float PackAggroRadius = 700.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI", meta = (ClampMin = "0.0", EditCondition = "bReturnToHome"))
 	float HomeAcceptanceRadius = 50.0f;
 
@@ -234,6 +258,7 @@ private:
 	void UpdateAI();
 	void Die(AController* Killer);
 	void SetTarget(APawn* NewTarget);
+	void AlertNearbyEnemies(APawn* Target);
 	void ChaseTarget();
 	void ReturnHome();
 	void StopAIMovement();
@@ -241,4 +266,5 @@ private:
 	void AttackTarget();
 	void UseSkill();
 	void FaceTarget();
+	bool CanDamageCurrentTarget() const;
 };

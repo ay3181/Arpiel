@@ -78,7 +78,7 @@ TArray<AEnemyBase*> AAPSkillActor::FindEnemiesInRadius(const FVector& Center, fl
 	TArray<FOverlapResult> Overlaps;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(APSkillActorArea), false, GetCasterPawn());
 	World->OverlapMultiByObjectType(Overlaps, Center + FVector(0.0f, 0.0f, 100.0f), FQuat::Identity,
-		FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeCapsule(Radius, Radius + 200.0f), Params);
+		FCollisionObjectQueryParams(ECC_GameTraceChannel2), FCollisionShape::MakeCapsule(Radius, Radius + 200.0f), Params);
 
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
@@ -100,14 +100,35 @@ TArray<AEnemyBase*> AAPSkillActor::FindEnemiesInRadius(const FVector& Center, fl
 	return Enemies;
 }
 
-float AAPSkillActor::HitEnemy(AEnemyBase* Enemy)
+float AAPSkillActor::HitEnemy(AEnemyBase* Enemy, float HitScale)
 {
 	if (!Enemy || Enemy->IsDead() || !Caster.IsValid())
 	{
 		return 0.0f;
 	}
 	bool bCritical = false;
-	return Caster->ApplySkillHit(SkillId, Enemy, bCritical);
+	return Caster->ApplySkillHit(SkillId, Enemy, bCritical, HitScale);
+}
+
+const FName AAPSkillActor::GiantSizeTag(TEXT("Size.Giant"));
+
+bool AAPSkillActor::IsGiantEnemy(const AActor* Enemy)
+{
+	return Enemy && Enemy->ActorHasTag(GiantSizeTag);
+}
+
+FVector AAPSkillActor::GetCastDirection2D(const APawn* CasterPawn, const FVector& InTargetLocation)
+{
+	if (!CasterPawn)
+	{
+		return FVector::ForwardVector;
+	}
+	FVector Direction = (InTargetLocation - CasterPawn->GetActorLocation()).GetSafeNormal2D();
+	if (Direction.IsNearlyZero())
+	{
+		Direction = CasterPawn->GetActorForwardVector().GetSafeNormal2D();
+	}
+	return Direction.IsNearlyZero() ? FVector::ForwardVector : Direction;
 }
 
 bool AAPSkillActor::SnapToGround(FVector& InOutLocation) const

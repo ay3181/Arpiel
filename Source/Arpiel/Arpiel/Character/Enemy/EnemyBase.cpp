@@ -7,6 +7,8 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/EngineTypes.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Arpiel/UI/GameScreen/Enemy/APEnemyNameplateComponent.h"
@@ -18,6 +20,15 @@ AEnemyBase::AEnemyBase()
 
 	GetCapsuleComponent()->InitCapsuleSize(42.0f, 88.0f);
 	GetCapsuleComponent()->SetCollisionProfileName(TEXT("Pawn"));
+
+	HitCapsule = CreateDefaultSubobject<UCapsuleComponent>(TEXT("HitCapsule"));
+	HitCapsule->SetupAttachment(GetCapsuleComponent());
+	HitCapsule->InitCapsuleSize(60.0f, 95.0f);
+	HitCapsule->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	HitCapsule->SetCollisionObjectType(ECC_GameTraceChannel2);
+	HitCapsule->SetCollisionResponseToAllChannels(ECR_Ignore);
+	HitCapsule->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
+	HitCapsule->SetGenerateOverlapEvents(true);
 	GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
 
 	EnemyNameplateComponent = CreateDefaultSubobject<UAPEnemyNameplateComponent>(TEXT("EnemyNameplate"));
@@ -93,6 +104,15 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 	const float GapMultiplier = AttackerState ? UAPProgressionLibrary::GetLevelGapDamageMultiplier(AttackerState->GetCharacterLevel(), EnemyLevel) : 1.0f;
 	const float FinalDamage = UAPProgressionLibrary::ApplyDefense(DamageAmount * GapMultiplier, Defense, EnemyLevel);
 	CurrentHealth = FMath::Max(0.0f, CurrentHealth - FinalDamage);
+
+	// Being attacked is a direct aggro event, even when the player struck from
+	// outside this enemy's normal sight range. Nearby allies receive the same
+	// target; no level-wide registry or Level Blueprint array is needed.
+	if (APawn* AttackerPawn = EventInstigator ? EventInstigator->GetPawn() : nullptr)
+	{
+		EngageTarget(AttackerPawn);
+		AlertNearbyEnemies(AttackerPawn);
+	}
 
 	// Death takes priority over hit reaction. In particular, a montage from a
 	// preceding hit must not remain visible while the death event begins.
@@ -187,14 +207,21 @@ void AEnemyBase::UpdateAI()
 	}
 
 	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
-	if (!PlayerPawn || FVector::DistSquared2D(GetActorLocation(), PlayerPawn->GetActorLocation()) > FMath::Square(DetectionRange))
+	const bool bTargetEscapedDetection = !PlayerPawn
+		|| FVector::DistSquared2D(GetActorLocation(), PlayerPawn->GetActorLocation()) > FMath::Square(DetectionRange);
+	// With return-home disabled, a target acquired by sight or damage remains
+	// valid until this enemy dies. DetectionRange only controls initial aggro.
+	if (bTargetEscapedDetection && (bReturnToHome || !CurrentTarget))
 	{
 		SetTarget(nullptr);
 		ReturnHome();
 		return;
 	}
 
-	SetTarget(PlayerPawn);
+	if (!CurrentTarget)
+	{
+		SetTarget(PlayerPawn);
+	}
 	FaceTarget();
 
 	const float DistanceToTarget = FVector::Dist2D(GetActorLocation(), CurrentTarget->GetActorLocation());
@@ -230,6 +257,40 @@ void AEnemyBase::UpdateAI()
 	else
 	{
 		StopAIMovement();
+	}
+}
+
+void AEnemyBase::EngageTarget(APawn* Target)
+{
+	if (!bIsDead && IsValid(Target))
+	{
+		SetTarget(Target);
+	}
+}
+
+void AEnemyBase::AlertNearbyEnemies(APawn* Target)
+{
+	if (!Target || PackAggroRadius <= 0.0f)
+	{
+		return;
+	}
+
+	TArray<FOverlapResult> Overlaps;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyPackAggro), false, this);
+	GetWorld()->OverlapMultiByObjectType(
+		Overlaps,
+		GetActorLocation() + FVector(0.0f, 0.0f, 100.0f),
+		FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_GameTraceChannel2),
+		FCollisionShape::MakeCapsule(PackAggroRadius, PackAggroRadius + 200.0f),
+		Params);
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		if (AEnemyBase* NearbyEnemy = Cast<AEnemyBase>(Overlap.GetActor()))
+		{
+			NearbyEnemy->EngageTarget(Target);
+		}
 	}
 }
 
@@ -358,23 +419,49 @@ void AEnemyBase::ApplyBasicAttackDamage()
 	// One basic attack gets exactly one hit opportunity: this Notify.
 	bBasicAttackDamagePending = false;
 
-	// The player may have moved away before the weapon reaches its impact frame.
-	const FVector ToTarget2D = (CurrentTarget->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
-	if (ToTarget2D.IsNearlyZero()
-		|| FVector::DistSquared2D(GetActorLocation(), CurrentTarget->GetActorLocation()) > FMath::Square(AttackRange))
-	{
-		return;
-	}
-
-	// Melee attacks hit only in front of the enemy, inside the configurable cone.
-	const float MinForwardDot = FMath::Cos(FMath::DegreesToRadians(AttackHalfAngleDegrees));
-	if (FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), ToTarget2D) < MinForwardDot)
+	if (!CanDamageCurrentTarget())
 	{
 		return;
 	}
 
 	bBasicAttackDamageApplied = true;
 	UGameplayStatics::ApplyDamage(CurrentTarget, AttackDamage, GetController(), this, nullptr);
+}
+
+void AEnemyBase::ApplyMultiHitAttackDamage(float DamageMultiplier)
+{
+	// Unlike ApplyBasicAttackDamage, each MultiHit notify is a separate hit.
+	if (bIsDead || !bIsAttacking || !bBasicAttackDamagePending || !CurrentTarget || DamageMultiplier <= 0.0f)
+	{
+		return;
+	}
+
+	if (!CanDamageCurrentTarget())
+	{
+		return;
+	}
+
+	UGameplayStatics::ApplyDamage(CurrentTarget, AttackDamage * DamageMultiplier, GetController(), this, nullptr);
+}
+
+bool AEnemyBase::CanDamageCurrentTarget() const
+{
+	// The player may have moved away before the weapon reaches its impact frame.
+	const FVector ToTarget2D = (CurrentTarget->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+	if (ToTarget2D.IsNearlyZero()
+		|| FVector::DistSquared2D(GetActorLocation(), CurrentTarget->GetActorLocation()) > FMath::Square(AttackRange))
+	{
+		return false;
+	}
+
+	// Melee attacks hit only in front of the enemy, inside the configurable cone.
+	const float MinForwardDot = FMath::Cos(FMath::DegreesToRadians(AttackHalfAngleDegrees));
+	if (FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), ToTarget2D) < MinForwardDot)
+	{
+		return false;
+	}
+
+	return true;
 }
 
 void AEnemyBase::FinishBasicAttack()
@@ -435,6 +522,7 @@ void AEnemyBase::Die(AController* Killer)
 
 	GetCharacterMovement()->DisableMovement();
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HitCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SetCanBeDamaged(false);
 	OnEnemyDied(Killer);
 

@@ -7,8 +7,8 @@ UAPAttributeSet::UAPAttributeSet()
 	InitHealth(100.0f);
 	InitMaxHealth(100.0f);
 	InitHealthRegeneration(0.0f);
-	InitMana(500.0f);
-	InitMaxMana(500.0f);
+	InitMana(300.0f);
+	InitMaxMana(300.0f);
 	InitManaRegeneration(0.0f);
 	InitLevel(1.0f);
 	InitExperience(0.0f);

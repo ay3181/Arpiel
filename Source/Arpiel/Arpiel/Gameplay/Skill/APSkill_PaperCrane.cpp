@@ -30,7 +30,7 @@ AEnemyBase* AAPSkill_PaperCrane::GetEnemyUnderCursor(const APawn* CasterPawn)
 	}
 
 	TArray<TEnumAsByte<EObjectTypeQuery>> ObjectTypes;
-	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
+	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_GameTraceChannel2));
 	FHitResult Hit;
 	if (PC->GetHitResultUnderCursorForObjects(ObjectTypes, false, Hit))
 	{

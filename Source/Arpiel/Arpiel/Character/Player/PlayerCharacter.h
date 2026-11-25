@@ -10,6 +10,7 @@ class USpringArmComponent;
 class UAnimMontage;
 class AAttackProjectile;
 class UAPDamageNumberComponent;
+class UAPMinimapCaptureComponent;
 
 /** Player pawn: camera, movement presentation, and damage forwarding only. */
 UCLASS()
@@ -37,6 +38,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "State") bool IsDead() const { return bIsDead; }
 	UFUNCTION(BlueprintPure, Category = "State") bool CanMove() const;
 	UFUNCTION(BlueprintPure, Category = "Combat") bool CanAttack() const { return bCanAttack && !bIsDead && !bIsStunned && !bIsKnockedDown; }
+
+	/**
+	 * Locks movement/attacks while a skill plays a cast pose (e.g. the ultimate's close-up).
+	 * bInvulnerable also blocks incoming damage until EndSkillCastLock.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Combat|Skill") void BeginSkillCastLock(bool bInvulnerable);
+	UFUNCTION(BlueprintCallable, Category = "Combat|Skill") void EndSkillCastLock();
+	UFUNCTION(BlueprintPure, Category = "Combat|Skill") bool IsCasting() const { return bIsCasting; }
 	UFUNCTION(BlueprintPure, Category = "Combat") bool IsAttacking() const { return bIsAttacking; }
 	UFUNCTION(BlueprintPure, Category = "Combat") bool IsBasicAttackInputHeld() const { return bIsBasicAttackInputHeld; }
 	UFUNCTION(BlueprintPure, Category = "Combat") float GetBasicAttackRange() const { return BasicAttackRange; }
@@ -61,6 +70,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
 	TObjectPtr<UAPDamageNumberComponent> DamageNumberComponent;
+
+	/** Top-down SceneCapture and persistent local-player minimap UI. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UAPMinimapCaptureComponent> MinimapCaptureComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<UCameraComponent> FollowCamera;
@@ -183,6 +196,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "0.0"))
 	float SkillHitStunDuration = 1.0f;
 
+	/**
+	 * After a skill stun wears off, further skill hits still deal damage but cannot stun again for this long (s).
+	 * Stops several enemies from chaining their skills into a permanent stun lock.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "0.0"))
+	float SkillStunImmunityDuration = 2.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "1.0"))
 	float SprintSpeedMultiplier = 1.5f;
 
@@ -224,6 +244,9 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
 	bool bIsInvulnerable = false;
 
+	/** True when bIsInvulnerable was turned on by BeginSkillCastLock (so EndSkillCastLock only clears its own). */
+	bool bInvulnerableFromCastLock = false;
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
 	bool bCanMove = true;
 
@@ -244,6 +267,8 @@ private:
 	float AttackStateEndTime = 0.0f;
 	float HitReactionEndTime = 0.0f;
 	float StunEndTime = 0.0f;
+	/** Skill hits before this time do not stun (see SkillStunImmunityDuration). */
+	float StunImmunityEndTime = 0.0f;
 	float NextDodgeTime = 0.0f;
 	bool bBasicAttackMontageEnding = false;
 

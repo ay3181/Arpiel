@@ -14,6 +14,8 @@ class ARPIEL_API AAPTutorialPlayerController : public AAPPlayerController
 	GENERATED_BODY()
 
 public:
+	AAPTutorialPlayerController();
+
 	/** Enables or disables basic attacks for this tutorial session. */
 	UFUNCTION(BlueprintCallable, Category = "Tutorial|Combat")
 	void SetTutorialBasicAttackUnlocked(bool bUnlocked);
@@ -29,11 +31,15 @@ public:
 	bool AreTutorialSkillsUnlocked() const { return bSkillsUnlocked; }
 
 protected:
+	virtual void BeginPlayingState() override;
 	virtual void BeginBasicAttackInput(const FInputActionValue& Value) override;
 	virtual void BasicAttack(const FInputActionValue& Value) override;
 	virtual void UseSkillQuickslot(const FInputActionValue& Value, int32 QuickslotIndex) override;
 	virtual void UseUltimateSkill(const FInputActionValue& Value) override;
 	virtual void BeginSkillAiming(FName SkillId) override;
+
+	/** Removes the normal game's initial skill registrations until the tutorial unlock event occurs. */
+	void ClearTutorialSkillQuickslots();
 
 private:
 	/** Defaults are intentionally locked; only AAPTutorialGameMode assigns this controller. */

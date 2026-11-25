@@ -20,6 +20,8 @@ namespace APStoryDialogueData
 	const FName JoyExpressionId(TEXT("Joy"));
 	const FName SurpriseExpressionId(TEXT("Surprise"));
 	const FName ExtraExpressionId(TEXT("Extra"));
+	const FName LeftSideId(TEXT("Left"));
+	const FName RightSideId(TEXT("Right"));
 }
 
 bool UAPStoryDialogueDataLibrary::ResolveDialogueRow(UObject* WorldContextObject, const FAPStoryDialogueRow& DialogueRow, const UDataTable* CharacterTable, FAPStoryDialogueRuntimeState& InOutState, FAPStoryDialogueViewData& OutViewData)
@@ -83,12 +85,14 @@ bool UAPStoryDialogueDataLibrary::ResolveDialogueRow(UObject* WorldContextObject
 		OutViewData.NPCFaceTexture = LoadFaceTexture(*NPCRow, InOutState.CurrentNpcExpressionId);
 		OutViewData.NPCFaceOffset = FVector2D(NPCRow->FaceOffsetX, NPCRow->FaceOffsetY);
 		OutViewData.NPCFaceScale = NPCRow->FaceScale;
+		OutViewData.bMirrorNPC = NPCRow->DefaultSide == APStoryDialogueData::RightSideId;
 	}
 
 	OutViewData.PlayerBodyTexture = PlayerRow->BodyTexture.LoadSynchronous();
 	OutViewData.PlayerFaceTexture = LoadFaceTexture(*PlayerRow, InOutState.CurrentPlayerExpressionId);
 	OutViewData.PlayerFaceOffset = FVector2D(PlayerRow->FaceOffsetX, PlayerRow->FaceOffsetY);
 	OutViewData.PlayerFaceScale = PlayerRow->FaceScale;
+	OutViewData.bMirrorPlayer = PlayerRow->DefaultSide == APStoryDialogueData::LeftSideId;
 
 	if (InOutState.CurrentSpeakerId == InOutState.PlayerCharacterId)
 	{

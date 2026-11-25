@@ -80,7 +80,18 @@ void UAPSkillQuickslotComponent::RestoreAssignedSkills(const TArray<FName>& InSk
 	bool bUltimate = false;
 	UltimateSkill = IsAssignable(InUltimateSkill, bUltimate) && bUltimate ? InUltimateSkill : NAME_None;
 	// Existing unlocked skills have already had their one automatic-registration chance.
-	if (AAPPlayerState* State = GetPlayerState()) for (const FName& SkillId : State->GetAllSkillIds()) if (State->IsSkillUnlocked(SkillId)) SeenUnlockedSkills.Add(SkillId);
+	// Exception: with the ultimate slot empty, ultimates stay "unseen" so AutoAssignUnlockedSkills fills the slot
+	// (otherwise a snapshot saved before the ultimate existed/unlocked would keep the G slot empty forever).
+	if (AAPPlayerState* State = GetPlayerState())
+	{
+		for (const FName& SkillId : State->GetAllSkillIds())
+		{
+			FAPSkillDataRow Skill;
+			if (!State->IsSkillUnlocked(SkillId) || !State->GetSkillData(SkillId, Skill)) continue;
+			if (Skill.bIsUltimate && UltimateSkill.IsNone()) continue;
+			SeenUnlockedSkills.Add(SkillId);
+		}
+	}
 	NotifyChanged();
 }
 void UAPSkillQuickslotComponent::RemoveUnavailableSkills()

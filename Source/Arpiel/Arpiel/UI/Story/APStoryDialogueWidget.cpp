@@ -63,6 +63,8 @@ void UAPStoryDialogueWidget::PresentDialogue(const FAPStoryDialogueViewData& Vie
 	SetImageTexture(PlayerFaceImage, CurrentViewData.PlayerFaceTexture);
 	ApplyFaceTransform(NPCFaceImage, CurrentViewData.NPCFaceOffset, CurrentViewData.NPCFaceScale);
 	ApplyFaceTransform(PlayerFaceImage, CurrentViewData.PlayerFaceOffset, CurrentViewData.PlayerFaceScale);
+	SetNPCMirrored(CurrentViewData.bMirrorNPC);
+	SetPlayerMirrored(CurrentViewData.bMirrorPlayer);
 	SetStandingEmphasis(CurrentViewData.SpeakerSide);
 	SetBubbleType(CurrentViewData.BubbleType);
 	SetTailMode(CurrentViewData.TailMode);
@@ -186,6 +188,26 @@ void UAPStoryDialogueWidget::SetStandingEmphasis(const EAPStorySpeakerSide Activ
 	}
 }
 
+void UAPStoryDialogueWidget::SetNPCMirrored(const bool bShouldMirror)
+{
+	CurrentViewData.bMirrorNPC = bShouldMirror;
+
+	if (IsValid(NPCContainer))
+	{
+		NPCContainer->SetRenderScale(FVector2D(bShouldMirror ? -1.0f : 1.0f, 1.0f));
+	}
+}
+
+void UAPStoryDialogueWidget::SetPlayerMirrored(const bool bShouldMirror)
+{
+	CurrentViewData.bMirrorPlayer = bShouldMirror;
+
+	if (IsValid(PlayerContainer))
+	{
+		PlayerContainer->SetRenderScale(FVector2D(bShouldMirror ? -1.0f : 1.0f, 1.0f));
+	}
+}
+
 void UAPStoryDialogueWidget::HandleNextButtonClicked()
 {
 	RequestAdvance();
@@ -240,7 +262,9 @@ void UAPStoryDialogueWidget::UpdateChoiceWidgets()
 		const bool bShowChoice = CurrentChoices.IsValidIndex(ChoiceIndex);
 		if (UButton* ChoiceButton = ChoiceButtons[ChoiceIndex])
 		{
-			ChoiceButton->SetVisibility(bShowChoice ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+			// Preserve each WBP choice slot's layout contribution so the dialogue bubble
+			// keeps its authored size when fewer than three choices are present.
+			ChoiceButton->SetVisibility(bShowChoice ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
 		}
 		if (UTextBlock* ChoiceText = ChoiceTexts[ChoiceIndex])
 		{

@@ -6,6 +6,7 @@
 #include "Arpiel/Gameplay/APSkillDamageType.h"
 #include "Arpiel/Object/AttackProjectile.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
+#include "Arpiel/UI/GameScreen/Minimap/APMinimapCaptureComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Animation/AnimInstance.h"
@@ -27,6 +28,8 @@ APlayerCharacter::APlayerCharacter()
 	GetCharacterMovement()->MaxWalkSpeed = 500.0f;
 	DamageNumberComponent = CreateDefaultSubobject<UAPDamageNumberComponent>(TEXT("DamageNumber"));
 	DamageNumberComponent->SetupAttachment(GetRootComponent());
+	MinimapCaptureComponent = CreateDefaultSubobject<UAPMinimapCaptureComponent>(TEXT("MinimapCapture"));
+	MinimapCaptureComponent->SetupAttachment(GetRootComponent());
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(GetCapsuleComponent());
@@ -109,19 +112,65 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 		}
 		else if (bIsSkillDamage && FinalDamage > 0.0f)
 		{
-			bIsHitReacting = true;
-			bIsStunned = true;
-			bCanMove = false;
-			bCanAttack = false;
+			// While stunned, or shortly after a stun, skill hits only deal damage: no new or extended stun.
 			const float CurrentTime = GetWorld()->GetTimeSeconds();
-			HitReactionEndTime = CurrentTime + HitReactionDuration;
-			StunEndTime = CurrentTime + SkillHitStunDuration;
-			OnSkillHitReacted(FinalDamage);
+			if (!bIsStunned && CurrentTime >= StunImmunityEndTime)
+			{
+				bIsHitReacting = true;
+				bIsStunned = true;
+				bCanMove = false;
+				bCanAttack = false;
+				HitReactionEndTime = CurrentTime + HitReactionDuration;
+				StunEndTime = CurrentTime + SkillHitStunDuration;
+				StunImmunityEndTime = StunEndTime + SkillStunImmunityDuration;
+				OnSkillHitReacted(FinalDamage);
+			}
 		}
 		return FinalDamage;
 	}
 
 	return 0.0f;
+}
+
+void APlayerCharacter::BeginSkillCastLock(bool bInvulnerable)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+
+	bIsCasting = true;
+	bCanMove = false;
+	bCanAttack = false;
+	bIsBasicAttackInputHeld = false;
+	if (bInvulnerable && !bIsInvulnerable)
+	{
+		bIsInvulnerable = true;
+		bInvulnerableFromCastLock = true;
+	}
+
+	if (AController* OwningController = GetController())
+	{
+		OwningController->StopMovement();
+	}
+	GetCharacterMovement()->StopMovementImmediately();
+}
+
+void APlayerCharacter::EndSkillCastLock()
+{
+	if (!bIsCasting)
+	{
+		return;
+	}
+
+	bIsCasting = false;
+	if (bInvulnerableFromCastLock)
+	{
+		bIsInvulnerable = false;
+		bInvulnerableFromCastLock = false;
+	}
+	bCanMove = !bIsDead && !bIsStunned && !bIsKnockedDown;
+	bCanAttack = !bIsDead && !bIsStunned && !bIsKnockedDown;
 }
 
 void APlayerCharacter::BeginBasicAttack(AActor* Target)
@@ -319,8 +368,8 @@ void APlayerCharacter::UpdateActionStates()
 	if (bIsStunned && CurrentTime >= StunEndTime)
 	{
 		bIsStunned = false;
-		bCanMove = !bIsDead && !bIsKnockedDown;
-		bCanAttack = !bIsDead && !bIsKnockedDown;
+		bCanMove = !bIsDead && !bIsKnockedDown && !bIsCasting;
+		bCanAttack = !bIsDead && !bIsKnockedDown && !bIsCasting;
 	}
 }
 

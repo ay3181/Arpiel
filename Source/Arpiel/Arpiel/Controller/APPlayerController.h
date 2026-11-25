@@ -68,6 +68,9 @@ protected:
 	UFUNCTION(BlueprintCallable, Category = "UI")
 	void RefreshGameScreen();
 
+	/** Copies the editor-assigned input and UI defaults from another controller CDO. */
+	void CopyConfiguredDefaultsFrom(const AAPPlayerController& Source);
+
 private:
 	/** Assign the enhanced-input assets in BP_PlayerController; no asset paths are loaded from C++. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input")

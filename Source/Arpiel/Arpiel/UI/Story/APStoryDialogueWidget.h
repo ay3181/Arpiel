@@ -64,6 +64,10 @@ struct FAPStoryDialogueViewData
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Face", meta = (ClampMin = "0.01"))
 	float NPCFaceScale = 1.0f;
 
+	/** True when the current NPC's authored default facing direction is Right. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	bool bMirrorNPC = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
 	TObjectPtr<UTexture2D> PlayerBodyTexture = nullptr;
 
@@ -76,6 +80,10 @@ struct FAPStoryDialogueViewData
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Face", meta = (ClampMin = "0.01"))
 	float PlayerFaceScale = 1.0f;
+
+	/** True when the selected player's authored default facing direction is Left. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
+	bool bMirrorPlayer = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue")
 	EAPStorySpeakerSide SpeakerSide = EAPStorySpeakerSide::None;
@@ -121,7 +129,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
 	void RequestAdvance();
 
-	/** Shows one to three choices and updates the WBP choice widgets. */
+	/** Shows one to three choices; unused WBP choice slots remain in the layout but are hidden. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue|Choices")
 	void PresentChoices(const TArray<FText>& Choices);
 
@@ -148,6 +156,14 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
 	void SetStandingEmphasis(EAPStorySpeakerSide ActiveSpeaker);
+
+	/** Mirrors NPCContainer as one unit so its body, face, and face offset stay aligned. */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
+	void SetNPCMirrored(bool bShouldMirror);
+
+	/** Mirrors PlayerContainer as one unit so its body, face, and face offset stay aligned. */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
+	void SetPlayerMirrored(bool bShouldMirror);
 
 	UFUNCTION(BlueprintPure, Category = "Story Dialogue")
 	const FAPStoryDialogueViewData& GetCurrentViewData() const { return CurrentViewData; }
@@ -183,6 +199,14 @@ protected:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UWidget> ShoutBubble;
+
+	/** WBP NPC character root. Put NPCBodyImage and NPCFaceImage under this container. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> NPCContainer;
+
+	/** WBP player character root. Put PlayerBodyImage and PlayerFaceImage under this container. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> PlayerContainer;
 
 	/** Widget names expected in WBP: NPCBodyImage, NPCFaceImage, PlayerBodyImage, PlayerFaceImage. */
 	UPROPERTY(meta = (BindWidgetOptional))

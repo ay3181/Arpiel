@@ -6,7 +6,7 @@
 class UAPSkillQuickslotComponent;
 class UAPSkillQuickslotSlotWidget;
 
-/** HUD container. Add children named SlotA, SlotS, SlotD, SlotF, SlotQ, SlotW, SlotE, SlotR and UltimateSlot. */
+/** HUD container. Add children named SlotA, SlotS, SlotD, SlotF, SlotQ, SlotW, SlotE, SlotR and UltimateSlot (or SlotG). */
 UCLASS(Abstract)
 class ARPIEL_API UAPSkillQuickslotWidget : public UUserWidget
 {
@@ -24,6 +24,8 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotE;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotR;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> UltimateSlot;
+	/** Same as UltimateSlot (WBP_SkillQuickslot names it SlotG). Either name works. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotG;
 private:
 	TWeakObjectPtr<UAPSkillQuickslotComponent> Quickslots;
 	void RefreshSlots();

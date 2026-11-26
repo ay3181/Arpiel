@@ -79,6 +79,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Enemy|State")
 	bool IsDead() const { return bIsDead; }
 
+	/** True after at least one player attack dealt positive damage during this enemy's life. */
+	bool WasDamagedByPlayer() const { return bWasDamagedByPlayer; }
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "Enemy|AI")
 	void OnTargetDetected(APawn* Target);
 
@@ -160,9 +163,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards", meta = (ClampMin = "0"))
 	int32 GoldReward = 0;
 
-	/** Ultimate gauge granted to the player who defeats this monster. */
+	/** Ultimate gauge granted to the player who defeats this monster. 3.0 = about 34 kills to fill a 100-point gauge. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards", meta = (ClampMin = "0.0"))
-	float UltimateGaugeReward = 10.0f;
+	float UltimateGaugeReward = 3.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Combat", meta = (ClampMin = "0.0"))
 	float HitReactionDuration = 0.2f;
@@ -193,6 +196,7 @@ protected:
 
 	bool bBasicAttackDamageApplied = false;
 	bool bBasicAttackDamagePending = false;
+	bool bWasDamagedByPlayer = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI", meta = (ClampMin = "0.0"))
 	float DetectionRange = 600.0f;

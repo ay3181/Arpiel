@@ -32,9 +32,16 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flower", meta = (ClampMin = "0.0"))
 	float ForwardOffset = 100.0f;
 
-	/** Minimum distance between two buds (cm). */
+	/** Minimum distance between two buds (cm). The real spacing is the larger of this and AreaRadius * SpacingRadiusRatio. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flower", meta = (ClampMin = "0.0"))
 	float MinSpacing = 120.0f;
+
+	/**
+	 * Bud spacing as a multiple of the explosion radius (AreaRadius in the table), so spacing follows the radius.
+	 * 2.0 = explosions never overlap, 1.6 = only thin edge overlap, 1.0 = heavy overlap. 0 = use MinSpacing only.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flower", meta = (ClampMin = "0.0"))
+	float SpacingRadiusRatio = 1.6f;
 
 	/** Seconds from cast to explosion. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flower", meta = (ClampMin = "0.0"))

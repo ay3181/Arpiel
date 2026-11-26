@@ -6,10 +6,36 @@
 
 class AController;
 class AEnemyBase;
+class AAPDestructibleObject;
 class FLifetimeProperty;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FAPOnEnemyDefeated, AEnemyBase*, Enemy, AController*, Killer);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPOnDefeatedEnemyCountChanged, int32, NewCount);
+
+UENUM(BlueprintType)
+enum class EAPDungeonGrade : uint8
+{
+	S, A, B, C, F
+};
+
+USTRUCT(BlueprintType)
+struct FAPDungeonResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") bool bFinished = false;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") bool bAbandoned = false;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 ClearTimeSeconds = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 DefeatedMonsterCount = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 DestroyedObjectCount = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 HitCount = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 IncapacitationCount = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 GoldEarned = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 ExperienceEarned = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") EAPDungeonGrade Grade = EAPDungeonGrade::S;
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPOnDungeonResultReady, FAPDungeonResult, Result);
 
 /** State shared by every player in the current world. */
 UCLASS()
@@ -36,6 +62,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dungeon|Enemies")
 	int32 GetDefeatedEnemyCount() const { return DefeatedEnemyCount; }
 
+	/** Call on the server when the stage is cleared or abandoned. Repeated calls keep the first result. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Dungeon|Result")
+	void FinishDungeon(bool bAbandoned = false);
+
+	UFUNCTION(BlueprintPure, Category = "Dungeon|Result")
+	FAPDungeonResult GetDungeonResult() const { return DungeonResult; }
+
+	void RegisterDestructibleDestroyed(AAPDestructibleObject* Object);
+	void RegisterPlayerHit();
+	void RegisterPlayerIncapacitation();
+	void RegisterGoldEarned(int32 Amount);
+	void RegisterExperienceEarned(int32 Amount);
+
+	UPROPERTY(BlueprintAssignable, Category = "Dungeon|Result")
+	FAPOnDungeonResultReady OnDungeonResultReady;
+
 	/** Fired on the authority when a dungeon enemy dies. */
 	UPROPERTY(BlueprintAssignable, Category = "Dungeon|Enemies")
 	FAPOnEnemyDefeated OnEnemyDefeated;
@@ -56,8 +98,12 @@ public:
 	int32 DefeatedEnemyCount = 0;
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void BeginPlay() override;
 
 private:
 	UFUNCTION()
 	void OnRep_DefeatedEnemyCount();
+	UFUNCTION() void OnRep_DungeonResult();
+	UPROPERTY(ReplicatedUsing = OnRep_DungeonResult) FAPDungeonResult DungeonResult;
+	double StageStartTime = 0.0;
 };

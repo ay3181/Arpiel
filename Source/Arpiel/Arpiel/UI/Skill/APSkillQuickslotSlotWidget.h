@@ -10,7 +10,7 @@ class UImage;
 class UProgressBar;
 class UTextBlock;
 
-/** One normal or ultimate skill quickslot. Bind SkillIcon, KeyText, CooldownText, CooldownProgressBar and UltimateGaugeProgressBar as needed. */
+/** One normal or ultimate skill quickslot. The ultimate gauge is displayed by the parent quickslot widget. */
 UCLASS(Abstract)
 class ARPIEL_API UAPSkillQuickslotSlotWidget : public UUserWidget
 {
@@ -27,7 +27,7 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> KeyText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> CooldownText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UProgressBar> CooldownProgressBar;
-	/** Only used by the G/ultimate slot. */
+	/** Legacy G-slot gauge; hidden because the parent widget now displays the gauge. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UProgressBar> UltimateGaugeProgressBar;
 private:
 	TWeakObjectPtr<UAPSkillQuickslotComponent> Quickslots;

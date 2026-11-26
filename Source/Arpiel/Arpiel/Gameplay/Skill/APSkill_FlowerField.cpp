@@ -50,16 +50,19 @@ void AAPSkill_FlowerField::OnSkillStarted()
 	ComputeArea(Pawn, TargetLocation, Forward, Right, Start);
 
 	// 2) Random points inside the rectangle, rerolling points that are too close. Attempts are capped.
-	const int32 MaxAttempts = FlowerCount * 15;
+	// Spacing tied to the explosion radius so neighbouring explosions barely overlap
+	// (one enemy is normally caught by one flower, not two).
+	const float Spacing = FMath::Max(MinSpacing, SkillData.AreaRadius * SpacingRadiusRatio);
+	const int32 MaxAttempts = FlowerCount * 30;
 	for (int32 Attempt = 0; Attempt < MaxAttempts && FlowerLocations.Num() < FlowerCount; ++Attempt)
 	{
 		FVector Point = Start
 			+ Forward * FMath::FRandRange(0.0f, AreaLength)
 			+ Right * FMath::FRandRange(-AreaWidth * 0.5f, AreaWidth * 0.5f);
 
-		const bool bTooClose = FlowerLocations.ContainsByPredicate([&Point, this](const FVector& Existing)
+		const bool bTooClose = FlowerLocations.ContainsByPredicate([&Point, Spacing](const FVector& Existing)
 		{
-			return FVector::Dist2D(Existing, Point) < MinSpacing;
+			return FVector::Dist2D(Existing, Point) < Spacing;
 		});
 
 		if (!bTooClose && SnapToGround(Point))

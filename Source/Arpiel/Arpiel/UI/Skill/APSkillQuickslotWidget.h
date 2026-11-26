@@ -5,6 +5,7 @@
 #include "APSkillQuickslotWidget.generated.h"
 class UAPSkillQuickslotComponent;
 class UAPSkillQuickslotSlotWidget;
+class UProgressBar;
 
 /** HUD container. Add children named SlotA, SlotS, SlotD, SlotF, SlotQ, SlotW, SlotE, SlotR and UltimateSlot (or SlotG). */
 UCLASS(Abstract)
@@ -15,6 +16,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Skill Quickslot") void SetSkillQuickslotComponent(UAPSkillQuickslotComponent* InQuickslots);
 protected:
 	virtual void NativeConstruct() override;
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotA;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotS;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotD;
@@ -26,7 +28,10 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> UltimateSlot;
 	/** Same as UltimateSlot (WBP_SkillQuickslot names it SlotG). Either name works. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UAPSkillQuickslotSlotWidget> SlotG;
+	/** Ultimate gauge bar beside the G slot in WBP_SkillQuickslot. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UProgressBar> UltimateProgressBar;
 private:
 	TWeakObjectPtr<UAPSkillQuickslotComponent> Quickslots;
 	void RefreshSlots();
+	void RefreshUltimateProgress();
 };

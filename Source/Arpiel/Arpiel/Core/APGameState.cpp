@@ -1,7 +1,15 @@
 #include "Arpiel/Core/APGameState.h"
 
 #include "Arpiel/Character/Enemy/EnemyBase.h"
+#include "Arpiel/Object/APDestructibleObject.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+
+void AAPGameState::BeginPlay()
+{
+	Super::BeginPlay();
+	if (HasAuthority()) StageStartTime = GetWorld()->GetTimeSeconds();
+}
 
 void AAPGameState::SetInDungeon(bool bNewInDungeon)
 {
@@ -22,9 +30,64 @@ void AAPGameState::RegisterEnemyDefeat(AEnemyBase* Enemy, AController* Killer)
 	}
 
 	++DefeatedEnemyCount;
+	if (!DungeonResult.bFinished && Enemy->WasDamagedByPlayer()) ++DungeonResult.DefeatedMonsterCount;
 	OnEnemyDefeated.Broadcast(Enemy, Killer);
 	OnDefeatedEnemyCountChanged.Broadcast(DefeatedEnemyCount);
 	ForceNetUpdate();
+}
+
+void AAPGameState::RegisterDestructibleDestroyed(AAPDestructibleObject* Object)
+{
+	if (HasAuthority() && bIsInDungeon && !DungeonResult.bFinished && IsValid(Object)) ++DungeonResult.DestroyedObjectCount;
+}
+
+void AAPGameState::RegisterPlayerHit()
+{
+	if (HasAuthority() && bIsInDungeon && !DungeonResult.bFinished) ++DungeonResult.HitCount;
+}
+
+void AAPGameState::RegisterPlayerIncapacitation()
+{
+	if (HasAuthority() && bIsInDungeon && !DungeonResult.bFinished) ++DungeonResult.IncapacitationCount;
+}
+
+void AAPGameState::RegisterGoldEarned(int32 Amount)
+{
+	if (HasAuthority() && bIsInDungeon && !DungeonResult.bFinished && Amount > 0) DungeonResult.GoldEarned += Amount;
+}
+
+void AAPGameState::RegisterExperienceEarned(int32 Amount)
+{
+	if (HasAuthority() && bIsInDungeon && !DungeonResult.bFinished && Amount > 0) DungeonResult.ExperienceEarned += Amount;
+}
+
+void AAPGameState::FinishDungeon(bool bAbandoned)
+{
+	if (!HasAuthority() || !bIsInDungeon || DungeonResult.bFinished) return;
+	DungeonResult.ClearTimeSeconds = FMath::Max(0, FMath::FloorToInt(GetWorld()->GetTimeSeconds() - StageStartTime));
+	DungeonResult.bAbandoned = bAbandoned;
+	DungeonResult.bFinished = true;
+
+	if (bAbandoned) DungeonResult.Grade = EAPDungeonGrade::F;
+	else
+	{
+		// Inclusive minute boundaries: 12:00 is S, 20:00 is A, 30:00 is B.
+		EAPDungeonGrade TimeGrade = DungeonResult.ClearTimeSeconds <= 720 ? EAPDungeonGrade::S
+			: DungeonResult.ClearTimeSeconds <= 1200 ? EAPDungeonGrade::A
+			: DungeonResult.ClearTimeSeconds <= 1800 ? EAPDungeonGrade::B : EAPDungeonGrade::C;
+		EAPDungeonGrade IncapacitationGrade = DungeonResult.IncapacitationCount <= 1 ? EAPDungeonGrade::S
+			: DungeonResult.IncapacitationCount == 2 ? EAPDungeonGrade::A
+			: DungeonResult.IncapacitationCount == 3 ? EAPDungeonGrade::B : EAPDungeonGrade::C;
+		const uint8 MonsterGrade = static_cast<uint8>(DungeonResult.DefeatedMonsterCount == 0 ? EAPDungeonGrade::B : EAPDungeonGrade::S);
+		DungeonResult.Grade = static_cast<EAPDungeonGrade>(FMath::Max(FMath::Max(static_cast<uint8>(TimeGrade), MonsterGrade), static_cast<uint8>(IncapacitationGrade)));
+	}
+	OnDungeonResultReady.Broadcast(DungeonResult);
+	ForceNetUpdate();
+}
+
+void AAPGameState::OnRep_DungeonResult()
+{
+	if (DungeonResult.bFinished) OnDungeonResultReady.Broadcast(DungeonResult);
 }
 
 void AAPGameState::OnRep_DefeatedEnemyCount()
@@ -36,4 +99,5 @@ void AAPGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AAPGameState, DefeatedEnemyCount);
+	DOREPLIFETIME(AAPGameState, DungeonResult);
 }

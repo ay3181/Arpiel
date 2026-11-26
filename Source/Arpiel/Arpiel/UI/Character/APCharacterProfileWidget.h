@@ -22,6 +22,7 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> CharacterPortrait;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> CharacterNameText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> CharacterClassText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> CharacterGradeText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> GuildText;
 
 private:

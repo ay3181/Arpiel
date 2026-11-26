@@ -2,7 +2,7 @@
 #include "CoreMinimal.h"
 #include "Arpiel/UI/APUserWidget.h"
 #include "APSkillBookWidget.generated.h"
-class UAPSkillBookSlotWidget; class UAPSkillBookLevelRowWidget; class UTextBlock; class UScrollBox;
+class UAPSkillBookSlotWidget; class UAPSkillBookLevelRowWidget; class UTextBlock; class UScrollBox; class UImage;
 /** The skill window. Its ScrollBox receives rows in the form: Required Level | Active | Passive. */
 UCLASS(Abstract)
 class ARPIEL_API UAPSkillBookWidget : public UAPUserWidget
@@ -19,4 +19,10 @@ protected:
 	/** Each dynamically-created level row is added directly here. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UScrollBox> SkillScrollBox;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> SkillPointText;
+	/** Bind these to the two text blocks in the skill book's upper detail area. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> SelectedSkillNameText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> SelectedSkillDescriptionText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> SelectSkillImage;
+private:
+	void ShowSkillDetails(FName SkillId);
 };

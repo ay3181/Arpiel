@@ -7,7 +7,7 @@
 class UImage;
 class UTexture;
 class UCanvasPanel;
-class UAPMinimapMarkerWidget;
+class UTexture2D;
 
 /**
  * Native base class for WBP_Minimap.
@@ -30,21 +30,24 @@ public:
 	void InitializeActorMarkers(const TArray<AActor*>& EnemyActors, const TArray<AActor*>& NPCActors);
 
 	/** Updates marker positions from the capture's real size and orientation. */
-	void RefreshActorMarkers(const FVector& PlayerLocation, const FVector& CaptureRight, const FVector& CaptureUp, float CaptureOrthoWidth);
+	void RefreshActorMarkers(const FVector& PlayerLocation, const FVector& PlayerForward, const FVector& CaptureRight, const FVector& CaptureUp, float CaptureOrthoWidth);
 
 	/** Set this only if the UI material uses a parameter name other than MapTexture. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap")
 	FName MapTextureParameter = TEXT("MapTexture");
 
-	/** WBP_MinimapMarker class used for both enemy and NPC dots. */
+	/** Textures are displayed in their original colors. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
-	TSubclassOf<UAPMinimapMarkerWidget> MarkerWidgetClass;
+	TObjectPtr<UTexture2D> EnemyMarkerImage;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
-	FLinearColor EnemyMarkerColor = FLinearColor::Red;
+	FVector2D EnemyMarkerSize = FVector2D(12.0f, 12.0f);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
-	FLinearColor NPCMarkerColor = FLinearColor(0.27f, 0.85f, 1.0f, 1.0f);
+	TObjectPtr<UTexture2D> NPCMarkerImage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
+	FVector2D NPCMarkerSize = FVector2D(12.0f, 12.0f);
 
 protected:
 	/** Required: Image whose brush is the circular UI material. */
@@ -63,9 +66,9 @@ private:
 	struct FActorMarker
 	{
 		TWeakObjectPtr<AActor> Actor;
-		TObjectPtr<UAPMinimapMarkerWidget> Widget;
+		TWeakObjectPtr<UImage> Widget;
 	};
 
-	void AddActorMarker(AActor* Actor, const FLinearColor& Color);
+	void AddActorMarker(AActor* Actor, UTexture2D* Texture, FVector2D Size);
 	TArray<FActorMarker> ActorMarkers;
 };

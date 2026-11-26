@@ -34,6 +34,11 @@ void UAPSkillQuickslotSlotWidget::Refresh()
 	if (SkillIcon) { SkillIcon->SetBrushFromTexture(bHasSkill ? Skill.Icon : nullptr); SkillIcon->SetVisibility(bHasSkill ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden); }
 	const float Remaining = bHasSkill ? State->GetSkillCooldownRemaining(SkillId) : 0.0f;
 	if (CooldownText) { CooldownText->SetText(Remaining > 0.0f ? FText::AsNumber(FMath::CeilToInt(Remaining)) : FText::GetEmpty()); CooldownText->SetVisibility(Remaining > 0.0f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden); }
-	if (CooldownProgressBar) { CooldownProgressBar->SetPercent(bHasSkill ? State->GetSkillCooldownPercent(SkillId) : 0.0f); CooldownProgressBar->SetVisibility(Remaining > 0.0f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden); }
-	if (UltimateGaugeProgressBar) { UltimateGaugeProgressBar->SetPercent(State ? State->GetUltimateGaugePercent() : 0.0f); UltimateGaugeProgressBar->SetVisibility(bUltimateSlot ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden); }
+	const bool bUltimateGaugeReady = State && State->IsUltimateGaugeFull();
+	if (CooldownProgressBar)
+	{
+		CooldownProgressBar->SetPercent(bUltimateSlot ? (bUltimateGaugeReady ? 0.0f : 1.0f) : (bHasSkill ? State->GetSkillCooldownPercent(SkillId) : 0.0f));
+		CooldownProgressBar->SetVisibility(bUltimateSlot ? (bHasSkill && !bUltimateGaugeReady ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden) : (Remaining > 0.0f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden));
+	}
+	if (UltimateGaugeProgressBar) UltimateGaugeProgressBar->SetVisibility(ESlateVisibility::Hidden);
 }

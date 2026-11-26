@@ -6,12 +6,15 @@
 #include "APSkillBookSlotWidget.generated.h"
 class UImage; class UTextBlock; class UBorder;
 
+DECLARE_MULTICAST_DELEGATE_OneParam(FAPSkillBookSlotSelected, FName);
+
 /** One skill icon in the skill book. Right-click registers an unlocked skill into the first compatible empty HUD slot. */
 UCLASS(Abstract)
 class ARPIEL_API UAPSkillBookSlotWidget : public UUserWidget
 {
 	GENERATED_BODY()
 public:
+	FAPSkillBookSlotSelected OnSkillSelected;
 	UFUNCTION(BlueprintCallable, Category = "Skill Book") void SetSkillId(FName InSkillId);
 	UFUNCTION(BlueprintCallable, Category = "Skill Book") void Refresh();
 	/** Tooltip WBP can call these after the mouse enters this slot. The slot deliberately creates no tooltip UI itself. */

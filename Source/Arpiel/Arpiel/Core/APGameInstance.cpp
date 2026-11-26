@@ -12,11 +12,23 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CoreDelegates.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace APPlayerName
 {
 	const FString DefaultFamilyName(TEXT("타마데"));
 	const FString DefaultGivenName(TEXT("치유"));
+}
+
+UAPGameInstance::UAPGameInstance()
+{
+	// All current GameModes spawn BP_MIYU unless character creation chooses another row.
+	static ConstructorHelpers::FObjectFinder<UDataTable> CharacterTable(TEXT("/Game/Arpiel/DataTable/Character/DT_PlayerCharacterDefaults"));
+	if (CharacterTable.Succeeded())
+	{
+		DefaultPlayerCharacterData.DataTable = CharacterTable.Object;
+		DefaultPlayerCharacterData.RowName = TEXT("Miyu");
+	}
 }
 
 void UAPGameInstance::Init()

@@ -18,6 +18,12 @@ bool UAPSkillBookSlotWidget::IsCurrentSkillUnlocked() const
 }
 FReply UAPSkillBookSlotWidget::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& MouseEvent)
 {
+	if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		FAPSkillDataRow Skill;
+		if (GetCurrentSkillData(Skill)) OnSkillSelected.Broadcast(SkillId);
+		return FReply::Handled();
+	}
 	if (MouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
 	{
 		if (AAPPlayerState* State = GetOwningPlayerState<AAPPlayerState>()) if (State->IsSkillUnlocked(SkillId)) if (UAPSkillQuickslotComponent* Quickslots = State->GetSkillQuickslots()) Quickslots->AssignFirstEmpty(SkillId);

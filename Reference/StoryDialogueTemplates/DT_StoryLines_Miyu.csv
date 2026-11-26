@@ -1,0 +1,22 @@
+Name,SceneId,Order,LocationLabel,NpcCharacterId,NpcExpressionId,PlayerExpressionId,SpeakerId,BubbleType,TailMode,DialogueText,AutoAdvanceSeconds,EventId,NextRow,Choice1Text,Choice1NextRow,Choice2Text,Choice2NextRow,Choice3Text,Choice3NextRow
+Tutorial_001,Tutorial01,1,농경지 입구,Chikaya,Surprise,Surprise,Chikaya,,,"여보세요? 치카쨩이야! 내 말 들려?
+거긴 상황이 어때?",0,,,(심각하다고 한다.),Tutorial_002_01,(심각하진 않다고 한다.),Tutorial_002_02,(괜찮다고 한다.),Tutorial_002_03
+Tutorial_002_01,Tutorial01,2,,,,Sad,Miyu,,,"사, 상태가 엄청 심각해 보여...",0,,Tutorial_003_01,,,,,,
+Tutorial_002_02,Tutorial01,2,,,,Normal,Miyu,,,"평소랑 분위기는 다르지만 그, 그렇게 나쁘진 않은 것 같아.",0,,Tutorial_003_02,,,,,,
+Tutorial_002_03,Tutorial01,2,,,,Smile,Miyu,,,"벼, 별 일 없어 보여. 이상한 소리도 안 들리고...!",0,,Tutorial_003_03,,,,,,
+Tutorial_003_01,Tutorial01,3,,,Surprise,,Chikaya,,,"그거 큰일이잖아~! 치카쨩도 도와주러 가고 싶은데 이쪽은 길이 막혀서 움직일 수가 없어.
+{PlayerGivenName} 쨩이 방범대를 대표해서 상태를 살펴보고 와줄래?",0,,Tutorial_004,,,,,,
+Tutorial_003_02,Tutorial01,3,,,Sad,,Chikaya,,,"그럼 아까 그 비명소리는 그릇이라도 깨져서 낸 걸까...?
+아무튼 치카쨩도 살펴보러 가고 싶은데 이쪽은 길이 막혀서 움직일 수가 없어.
+{PlayerGivenName} 쨩이 방범대를 대표해서 상태를 살펴보고 와줄래?",0,,Tutorial_004,,,,,,
+Tutorial_003_03,Tutorial01,3,,,Normal,,Chikaya,,,"그래? 그럼 아까 그 비명은 우리가 잘못 들은 걸까?
+아무튼 치카쨩도 살펴보러 가고 싶은데 이쪽은 길이 막혀서 움직일 수가 없어.
+{PlayerGivenName} 쨩이 방범대를 대표해서 주변을 살펴보고 와줄래?",0,,Tutorial_004,,,,,,
+Tutorial_004,Tutorial01,4,,,Normal,,Chikaya,,,"마우스 왼쪽 버튼으로 땅을 클릭하면 그 곳으로 이동할 수 있어.
+마우스 왼쪽 버튼을 계속 누르고 있으면 그 방향으로 계속 이동할 거야.",0,,,,,,,,
+Tutorial_005,Tutorial01,5,,,Angry,,Chikaya,,,무슨 일이 생기기 전에 얼른 가 줘! 부탁해!,0,,,,,,,,
+Tutorial_006,Tutorial02,1,농경지,Chikaya,Normal,Surprise,Miyu,,,"헉! 채, 채소가...!",0,,,,,,,,
+Tutorial_007,Tutorial02,2,,,Angry,,Chikaya,,,뭐라구? 채소가 있다고?,0,,,,,,,,
+Tutorial_008,Tutorial02,3,,,,,Miyu,,,"(전화가 안 끊어졌었구나...!)
+으, 응...! 팔다리가 달린 채소가 밭을 마구 휘젓고 있어.
+몇몇 채소들은 마을 사람들을 고, 공격하는 것 같아.",0,,,,,,,,

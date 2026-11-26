@@ -2,6 +2,7 @@
 
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Character/Enemy/EnemyBase.h"
+#include "Arpiel/Core/APGameState.h"
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Gameplay/APSkillDamageType.h"
 #include "Arpiel/Object/AttackProjectile.h"
@@ -100,6 +101,14 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 	{
 		const AEnemyBase* AttackingEnemy = Cast<AEnemyBase>(DamageCauser);
 		const float FinalDamage = APPlayerState->ReceiveDamage(DamageAmount, AttackingEnemy ? AttackingEnemy->GetEnemyLevel() : 0);
+		if (FinalDamage > 0.0f)
+		{
+			if (AAPGameState* GameState = GetWorld()->GetGameState<AAPGameState>())
+			{
+				GameState->RegisterPlayerHit();
+				if (APPlayerState->IsDead()) GameState->RegisterPlayerIncapacitation();
+			}
+		}
 		DamageNumberComponent->ShowDamage(FinalDamage);
 		if (APPlayerState->IsDead())
 		{

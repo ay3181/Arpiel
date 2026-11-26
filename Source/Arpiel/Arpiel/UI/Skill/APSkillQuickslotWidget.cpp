@@ -2,8 +2,16 @@
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
 #include "Arpiel/UI/Skill/APSkillQuickslotSlotWidget.h"
-void UAPSkillQuickslotWidget::NativeConstruct() { Super::NativeConstruct(); if (AAPPlayerState* State = GetOwningPlayerState<AAPPlayerState>()) SetSkillQuickslotComponent(State->GetSkillQuickslots()); }
+#include "Components/ProgressBar.h"
+void UAPSkillQuickslotWidget::NativeConstruct() { Super::NativeConstruct(); if (AAPPlayerState* State = GetOwningPlayerState<AAPPlayerState>()) SetSkillQuickslotComponent(State->GetSkillQuickslots()); RefreshUltimateProgress(); }
+void UAPSkillQuickslotWidget::NativeTick(const FGeometry& Geometry, float DeltaTime) { Super::NativeTick(Geometry, DeltaTime); RefreshUltimateProgress(); }
 void UAPSkillQuickslotWidget::SetSkillQuickslotComponent(UAPSkillQuickslotComponent* InQuickslots) { Quickslots = InQuickslots; RefreshSlots(); }
+void UAPSkillQuickslotWidget::RefreshUltimateProgress()
+{
+	if (!UltimateProgressBar) return;
+	const AAPPlayerState* State = GetOwningPlayerState<AAPPlayerState>();
+	UltimateProgressBar->SetPercent(State ? State->GetUltimateGaugePercent() : 0.0f);
+}
 void UAPSkillQuickslotWidget::RefreshSlots()
 {
 	TArray<UAPSkillQuickslotSlotWidget*> Widgets{SlotA, SlotS, SlotD, SlotF, SlotQ, SlotW, SlotE, SlotR};

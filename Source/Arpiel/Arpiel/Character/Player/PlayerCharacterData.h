@@ -31,6 +31,10 @@ struct ARPIEL_API FPlayerCharacterDataRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
 	EAPCharacterClass CharacterClass = EAPCharacterClass::None;
 
+	/** Fixed school year for this character class. Zero means unspecified. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI", meta = (ClampMin = "0", ClampMax = "3"))
+	int32 CharacterGrade = 0;
+
 	/** Primary attack attribute for this character. Set this to Physical or Magic. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
 	EAPEquipmentAttackType PrimaryAttackType = EAPEquipmentAttackType::Physical;

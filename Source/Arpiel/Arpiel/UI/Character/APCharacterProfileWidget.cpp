@@ -24,6 +24,14 @@ void UAPCharacterProfileWidget::RefreshProfile()
 	if (CharacterPortrait) CharacterPortrait->SetBrushFromTexture(GameInstance ? GameInstance->GetPlayerPortrait() : nullptr);
 	if (CharacterNameText) CharacterNameText->SetText(GameInstance ? GameInstance->GetPlayerFullName() : FText::GetEmpty());
 	if (GuildText) GuildText->SetText(GameInstance ? GameInstance->GetPlayerGuildName() : NSLOCTEXT("Character", "NoGuild", "무소속"));
+	if (CharacterGradeText)
+	{
+		FPlayerCharacterDataRow CharacterData;
+		const bool bHasGrade = GameInstance && GameInstance->GetSelectedPlayerCharacterData(CharacterData) && CharacterData.CharacterGrade > 0;
+		CharacterGradeText->SetText(bHasGrade
+			? FText::Format(NSLOCTEXT("Character", "GradeFormat", "{0}학년"), FText::AsNumber(CharacterData.CharacterGrade))
+			: FText::GetEmpty());
+	}
 	if (CharacterClassText)
 	{
 		const AAPPlayerState* PlayerState = GetOwningPlayerState<AAPPlayerState>();

@@ -16,6 +16,7 @@
 #include "Arpiel/UI/APUIManagerSubsystem.h"
 #include "Arpiel/UI/Inventory/APInventoryWidget.h"
 #include "Arpiel/UI/Skill/APSkillBookWidget.h"
+#include "Arpiel/UI/GameScreen/APDungeonResultWidget.h"
 #include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
 #include "Arpiel/Gameplay/Skill/APSkillActor.h"
 #include "Arpiel/Item/APQuickslotComponent.h"
@@ -58,6 +59,8 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	TownHUDClass = Source.TownHUDClass;
 	DungeonHUDClass = Source.DungeonHUDClass;
 	GameScreenZOrder = Source.GameScreenZOrder;
+	DungeonResultWidgetClass = Source.DungeonResultWidgetClass;
+	DungeonResultZOrder = Source.DungeonResultZOrder;
 	InventoryWidgetClass = Source.InventoryWidgetClass;
 	InventoryZOrder = Source.InventoryZOrder;
 	SkillBookWidgetClass = Source.SkillBookWidgetClass;
@@ -493,6 +496,7 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 void AAPPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	if (IsLocalController() && !IsValid(DungeonResultWidget)) OpenDungeonResult();
 
 	// The aim preview follows the mouse every frame until left click (cast) or right click / Esc (cancel).
 	if (IsAimingSkill())
@@ -508,6 +512,26 @@ void AAPPlayerController::PlayerTick(float DeltaTime)
 	{
 		PlayerCharacter->SetAttackAimLocation(AimLocation);
 	}
+}
+
+UAPDungeonResultWidget* AAPPlayerController::OpenDungeonResult()
+{
+	if (!IsLocalController() || !DungeonResultWidgetClass) return nullptr;
+	const AAPGameState* State = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	if (!State) return nullptr;
+	const FAPDungeonResult Result = State->GetDungeonResult();
+	if (!Result.bFinished) return nullptr;
+
+	if (!IsValid(DungeonResultWidget))
+	{
+		DungeonResultWidget = CreateWidget<UAPDungeonResultWidget>(this, DungeonResultWidgetClass);
+	}
+	if (IsValid(DungeonResultWidget))
+	{
+		DungeonResultWidget->SetResult(Result);
+		if (!DungeonResultWidget->IsInViewport()) DungeonResultWidget->AddToViewport(DungeonResultZOrder);
+	}
+	return DungeonResultWidget;
 }
 
 TSubclassOf<UAPUserWidget> AAPPlayerController::GetGameScreenClass() const

@@ -107,6 +107,10 @@ void AAPPlayerState::AddGold(int32 Amount)
 {
 	const int32 PreviousGold = Gold;
 	Gold = FMath::Max(0, Gold + Amount);
+	if (Gold > PreviousGold)
+	{
+		if (AAPGameState* State = GetWorld()->GetGameState<AAPGameState>()) State->RegisterGoldEarned(Gold - PreviousGold);
+	}
 	if (Gold != PreviousGold) OnGoldChanged.Broadcast(Gold);
 }
 void AAPPlayerState::OnRep_Gold()
@@ -148,6 +152,7 @@ void AAPPlayerState::GainExperience(int32 Amount)
 {
 	if (Amount <= 0 || IsDead()) return;
 	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) return;
+	if (AAPGameState* State = GetWorld()->GetGameState<AAPGameState>()) State->RegisterExperienceEarned(Amount);
 	float NewExperience = Attributes->GetExperience() + Amount;
 	while (FMath::RoundToInt(Attributes->GetLevel()) < GetMaxLevel() && NewExperience >= Attributes->GetExperienceToNextLevel()) { NewExperience -= Attributes->GetExperienceToNextLevel(); LevelUp(); }
 	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) NewExperience = 0.0f;

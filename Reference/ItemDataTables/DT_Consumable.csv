@@ -1,0 +1,9 @@
+Name,DisplayName,Description,EffectType,RecoveryAmount,SellPrice,Icon
+CON_HP_Onigiri,주먹밥,김으로 감싼 소박한 주먹밥. 한 입이면 기운이 난다. 체력을 300 회복한다.,Health,300,15,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/HP_Onigiri.HP_Onigiri
+CON_HP_Sandwich,샌드위치,달걀을 듬뿍 넣은 샌드위치. 들고 다니며 먹기 좋다. 체력을 800 회복한다.,Health,800,40,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/HP_EggSandwich.HP_EggSandwich
+CON_HP_Hamburger,햄버거,두툼한 패티가 들어간 햄버거. 든든하게 배를 채워 준다. 체력을 1600 회복한다.,Health,1600,80,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/HP_Hamburger.HP_Hamburger
+CON_HP_Bento,도시락,밥과 반찬을 정성껏 담은 도시락. 지친 몸을 크게 회복시킨다. 체력을 3000 회복한다.,Health,3000,150,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/HP_Bento.HP_Bento
+CON_MP_Candy,사탕,새콤달콤한 딸기 사탕. 머리가 조금 맑아진다. 정신력을 120 회복한다.,Mana,120,15,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/MP_StrawberryCandy.MP_StrawberryCandy
+CON_MP_Juice,주스,톡 쏘는 오렌지 주스. 시원하게 정신이 든다. 정신력을 300 회복한다.,Mana,300,40,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/MP_OrangeSoda.MP_OrangeSoda
+CON_MP_Chocolate,초콜릿,진한 초콜릿 바. 집중력을 단숨에 끌어올린다. 정신력을 600 회복한다.,Mana,600,80,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/MP_ChocolateBar.MP_ChocolateBar
+CON_MP_IceCream,아이스크림,부드러운 바닐라 아이스크림. 뜨거워진 머리를 시원하게 식혀 준다. 정신력을 1080 회복한다.,Mana,1080,150,/Game/Arpiel/Blueprints/UI/GameScreen/Inventory/Image/Item/Consume/MP_VanillaIceCream.MP_VanillaIceCream

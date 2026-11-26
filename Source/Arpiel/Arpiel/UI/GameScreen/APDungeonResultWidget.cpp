@@ -1,0 +1,67 @@
+#include "Arpiel/UI/GameScreen/APDungeonResultWidget.h"
+
+#include "Arpiel/Core/APGameInstance.h"
+#include "Components/Button.h"
+#include "Components/TextBlock.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+
+void UAPDungeonResultWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+	if (TownButton) TownButton->OnClicked.AddDynamic(this, &ThisClass::HandleTownButtonClicked);
+}
+
+void UAPDungeonResultWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	if (Result.bFinished) RefreshResult();
+}
+
+void UAPDungeonResultWidget::SetResult(const FAPDungeonResult& InResult)
+{
+	Result = InResult;
+	if (IsConstructed()) RefreshResult();
+}
+
+void UAPDungeonResultWidget::HandleTownButtonClicked()
+{
+	ReturnToTown();
+}
+
+bool UAPDungeonResultWidget::ReturnToTown()
+{
+	if (bReturningToTown || !Result.bFinished || TownLevelName.IsNone()) return false;
+	const APlayerController* Player = GetOwningPlayer();
+	if (!IsValid(Player) || !Player->IsLocalController()) return false;
+	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>())
+	{
+		GameInstance->CaptureActivePlayerState();
+	}
+	bReturningToTown = true;
+	UGameplayStatics::OpenLevel(this, TownLevelName);
+	return true;
+}
+
+void UAPDungeonResultWidget::RefreshResult()
+{
+	if (!Result.bFinished) return;
+	if (ClearTimeText)
+	{
+		const int32 Minutes = Result.ClearTimeSeconds / 60;
+		const int32 Seconds = Result.ClearTimeSeconds % 60;
+		ClearTimeText->SetText(FText::FromString(FString::Printf(TEXT("%d:%02d"), Minutes, Seconds)));
+	}
+	if (MonsterCountText) MonsterCountText->SetText(FText::AsNumber(Result.DefeatedMonsterCount));
+	if (DestroyedObjectCountText) DestroyedObjectCountText->SetText(FText::AsNumber(Result.DestroyedObjectCount));
+	if (HitCountText) HitCountText->SetText(FText::AsNumber(Result.HitCount));
+	if (IncapacitationCountText) IncapacitationCountText->SetText(FText::AsNumber(Result.IncapacitationCount));
+	if (GoldEarnedText) GoldEarnedText->SetText(FText::AsNumber(Result.GoldEarned));
+	if (ExperienceEarnedText) ExperienceEarnedText->SetText(FText::AsNumber(Result.ExperienceEarned));
+	if (GradeText)
+	{
+		static const TCHAR* GradeNames[] = { TEXT("S"), TEXT("A"), TEXT("B"), TEXT("C"), TEXT("F") };
+		GradeText->SetText(FText::FromString(GradeNames[static_cast<uint8>(Result.Grade)]));
+	}
+	OnResultDisplayed(Result);
+}

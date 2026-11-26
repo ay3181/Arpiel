@@ -1,8 +1,10 @@
 #include "Arpiel/Object/APDestructibleObject.h"
 
 #include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/Core/APGameState.h"
 #include "Components/SceneComponent.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/World.h"
 #include "GeometryCollection/GeometryCollectionComponent.h"
 #include "Net/UnrealNetwork.h"
 
@@ -53,6 +55,7 @@ void AAPDestructibleObject::DestroyShared(AController* DestroyingController, con
 {
 	if (bDestroyed) return;
 	bDestroyed = true;
+	if (AAPGameState* GameState = GetWorld()->GetGameState<AAPGameState>()) GameState->RegisterDestructibleDestroyed(this);
 	SetActorEnableCollision(false);
 	if (AAPPlayerState* PlayerState = DestroyingController ? DestroyingController->GetPlayerState<AAPPlayerState>() : nullptr) PlayerState->AddGold(GoldReward);
 	PlayFracture(DestroyingController, HitLocation);

@@ -85,5 +85,5 @@ void UAPInventoryGridWidget::UpdatePagination()
 	const int32 PageCount = GetPageCount();
 	if (PreviousPageButton) PreviousPageButton->SetIsEnabled(CurrentPage > 0);
 	if (NextPageButton) NextPageButton->SetIsEnabled(CurrentPage < PageCount - 1);
-	if (PageText) PageText->SetText(FText::Format(FText::FromString(TEXT("<  {0}  >")), CurrentPage + 1));
+	if (PageText) PageText->SetText(FText::AsNumber(CurrentPage + 1));
 }

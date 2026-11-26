@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Arpiel/UI/Story/APStoryDialogueData.h"
+#include "Arpiel/UI/Story/APMiniDialogueData.h"
+#include "Arpiel/UI/Story/APQuestDialogueData.h"
 #include "APStoryDialogueController.generated.h"
 
 class UAPStoryDialogueWidget;
@@ -25,6 +27,25 @@ public:
 	/** Starts every row whose SceneId matches InSceneId, ordered by Order. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
 	bool StartStory(FName InSceneId);
+
+	/** Plays story-table rows in the compact quest or mini widget, sorted by Order. */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
+	bool StartQuestScene(FName InSceneId);
+
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
+	bool StartMiniScene(FName InSceneId);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
+	TSubclassOf<UAPQuestDialogueWidget> QuestDialogueWidgetClass;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
+	TSubclassOf<UAPMiniDialogueWidget> MiniDialogueWidgetClass;
+
+	UPROPERTY(BlueprintAssignable, Category = "Story Dialogue|Events")
+	FAPStorySceneEvent OnCompactSceneFinished;
+
+	UPROPERTY(BlueprintAssignable, Category = "Story Dialogue|Events")
+	FAPStorySceneEvent OnCompactSceneCancelled;
 
 	/** Shows the next row. Normally called by WBP_StoryDialogue's Next button. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
@@ -67,6 +88,28 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	bool StartCompactScene(FName InSceneId, bool bQuest);
+	void AdvanceCompactScene();
+	void ClearCompactScene();
+	void CloseCompactScene(bool bFinished);
+
+	UFUNCTION()
+	void HandleCompactAdvance();
+	UFUNCTION()
+	void HandleCompactClosed();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAPQuestDialogueWidget> QuestWidget;
+	UPROPERTY(Transient)
+	TObjectPtr<UAPMiniDialogueWidget> MiniWidget;
+	TArray<const FAPStoryDialogueRow*> CompactRows;
+	FAPQuestDialogueRuntimeState QuestState;
+	FAPMiniDialogueRuntimeState MiniState;
+	FName CompactSceneId;
+	FTimerHandle MiniAdvanceTimer;
+	int32 CompactIndex = 0;
+	bool bCompactPlaying = false;
+
 	UFUNCTION()
 	void HandleAdvanceRequested();
 

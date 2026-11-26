@@ -70,7 +70,7 @@ void UAPMinimapCaptureComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	UpdateCaptureRotation();
 	if (MinimapWidget)
 	{
-		MinimapWidget->RefreshActorMarkers(GetOwner()->GetActorLocation(), GetRightVector(), GetUpVector(), OrthoWidth);
+		MinimapWidget->RefreshActorMarkers(GetOwner()->GetActorLocation(), GetOwner()->GetActorForwardVector(), GetRightVector(), GetUpVector(), OrthoWidth);
 	}
 }
 

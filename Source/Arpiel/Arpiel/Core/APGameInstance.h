@@ -72,6 +72,8 @@ class ARPIEL_API UAPGameInstance : public UGameInstance
 public:
 	DECLARE_MULTICAST_DELEGATE(FOnPlayerProfileChanged);
 
+	UAPGameInstance();
+
 	virtual void Init() override;
 	virtual void Shutdown() override;
 

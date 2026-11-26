@@ -19,6 +19,7 @@ bool AAPStoryDialogueController::StartStory(const FName InSceneId)
 	}
 
 	CancelStory();
+	CloseCompactScene(false);
 	TArray<FAPStoryDialogueRow*> AllRows;
 	StoryDialogueTable->GetAllRows(TEXT("Start Story"), AllRows);
 	for (const FAPStoryDialogueRow* Row : AllRows)
@@ -129,8 +130,163 @@ void AAPStoryDialogueController::CancelStory()
 
 void AAPStoryDialogueController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	CloseCompactScene(false);
 	ClearActiveStory();
 	Super::EndPlay(EndPlayReason);
+}
+
+bool AAPStoryDialogueController::StartQuestScene(FName InSceneId)
+{
+	return StartCompactScene(InSceneId, true);
+}
+
+bool AAPStoryDialogueController::StartMiniScene(FName InSceneId)
+{
+	return StartCompactScene(InSceneId, false);
+}
+
+bool AAPStoryDialogueController::StartCompactScene(FName InSceneId, bool bQuest)
+{
+	if (InSceneId.IsNone() || !IsValid(StoryDialogueTable) || !IsValid(CharacterTable) ||
+		StoryDialogueTable->GetRowStruct() != FAPStoryDialogueRow::StaticStruct() ||
+		(bQuest ? !QuestDialogueWidgetClass : !MiniDialogueWidgetClass))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Compact dialogue: check scene ID, story table, character table and widget class."));
+		return false;
+	}
+	TArray<FAPStoryDialogueRow*> Rows;
+	StoryDialogueTable->GetAllRows(TEXT("Start compact scene"), Rows);
+	TArray<const FAPStoryDialogueRow*> Selected;
+	for (const FAPStoryDialogueRow* Row : Rows)
+	{
+		if (Row && Row->SceneId == InSceneId) Selected.Add(Row);
+	}
+	Selected.Sort([](const FAPStoryDialogueRow& A, const FAPStoryDialogueRow& B) { return A.Order < B.Order; });
+	if (Selected.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Compact dialogue: scene '%s' has no rows."), *InSceneId.ToString());
+		return false;
+	}
+	// Validate the first row before displaying an otherwise empty widget.
+	FAPQuestDialogueViewData QuestView;
+	FAPMiniDialogueViewData MiniView;
+	FAPQuestDialogueRuntimeState TestQuest;
+	FAPMiniDialogueRuntimeState TestMini;
+	if (Selected[0]->DialogueText.IsEmptyOrWhitespace() ||
+		!(bQuest ? UAPQuestDialogueDataLibrary::ResolveStoryDialogueRow(this, *Selected[0], CharacterTable, TestQuest, QuestView)
+		          : UAPMiniDialogueDataLibrary::ResolveStoryDialogueRow(this, *Selected[0], CharacterTable, TestMini, MiniView)))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Compact dialogue: first row of '%s' needs text and a valid NPC character ID."), *InSceneId.ToString());
+		return false;
+	}
+	CancelStory();
+	CloseCompactScene(false);
+	UGameInstance* GI = GetGameInstance();
+	UAPUIManagerSubsystem* Manager = IsValid(GI) ? GI->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (!IsValid(Manager)) return false;
+	if (bQuest)
+	{
+		QuestWidget = Cast<UAPQuestDialogueWidget>(Manager->PushWidget(QuestDialogueWidgetClass, StoryZOrder));
+		if (!IsValid(QuestWidget)) return false;
+		QuestWidget->OnAdvanceRequested.AddUniqueDynamic(this, &ThisClass::HandleCompactAdvance);
+		QuestWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleCompactClosed);
+	}
+	else
+	{
+		MiniWidget = Cast<UAPMiniDialogueWidget>(Manager->PushWidget(MiniDialogueWidgetClass, StoryZOrder));
+		if (!IsValid(MiniWidget)) return false;
+		MiniWidget->OnAdvanceRequested.AddUniqueDynamic(this, &ThisClass::HandleCompactAdvance);
+		MiniWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleCompactClosed);
+	}
+	CompactRows = MoveTemp(Selected);
+	CompactSceneId = InSceneId;
+	CompactIndex = 0;
+	QuestState = FAPQuestDialogueRuntimeState();
+	MiniState = FAPMiniDialogueRuntimeState();
+	bCompactPlaying = true;
+	AdvanceCompactScene();
+	return bCompactPlaying;
+}
+
+void AAPStoryDialogueController::AdvanceCompactScene()
+{
+	if (!bCompactPlaying) return;
+	GetWorldTimerManager().ClearTimer(MiniAdvanceTimer);
+	if (!CompactRows.IsValidIndex(CompactIndex))
+	{
+		CloseCompactScene(true);
+		return;
+	}
+	const FAPStoryDialogueRow& Row = *CompactRows[CompactIndex++];
+	if (Row.DialogueText.IsEmptyOrWhitespace())
+	{
+		CloseCompactScene(true);
+		return;
+	}
+	if (IsValid(QuestWidget))
+	{
+		FAPQuestDialogueViewData View;
+		if (!UAPQuestDialogueDataLibrary::ResolveStoryDialogueRow(this, Row, CharacterTable, QuestState, View)) { CloseCompactScene(false); return; }
+		QuestWidget->PresentDialogue(View);
+	}
+	else if (IsValid(MiniWidget))
+	{
+		FAPMiniDialogueViewData View;
+		if (!UAPMiniDialogueDataLibrary::ResolveStoryDialogueRow(this, Row, CharacterTable, MiniState, View)) { CloseCompactScene(false); return; }
+		MiniWidget->PresentDialogue(View);
+		if (bCompactPlaying && IsValid(MiniWidget))
+		{
+			GetWorldTimerManager().SetTimer(MiniAdvanceTimer, this, &ThisClass::HandleCompactAdvance, 4.0f, false);
+		}
+	}
+	else CloseCompactScene(false);
+}
+
+void AAPStoryDialogueController::HandleCompactAdvance() { AdvanceCompactScene(); }
+
+void AAPStoryDialogueController::HandleCompactClosed()
+{
+	if (!bCompactPlaying) return;
+	const FName Scene = CompactSceneId;
+	ClearCompactScene();
+	OnCompactSceneCancelled.Broadcast(Scene);
+}
+
+void AAPStoryDialogueController::ClearCompactScene()
+{
+	GetWorldTimerManager().ClearTimer(MiniAdvanceTimer);
+	if (IsValid(QuestWidget))
+	{
+		QuestWidget->OnAdvanceRequested.RemoveDynamic(this, &ThisClass::HandleCompactAdvance);
+		QuestWidget->OnCloseRequested.RemoveDynamic(this, &ThisClass::HandleCompactClosed);
+	}
+	if (IsValid(MiniWidget))
+	{
+		MiniWidget->OnAdvanceRequested.RemoveDynamic(this, &ThisClass::HandleCompactAdvance);
+		MiniWidget->OnCloseRequested.RemoveDynamic(this, &ThisClass::HandleCompactClosed);
+	}
+	QuestWidget = nullptr;
+	MiniWidget = nullptr;
+	CompactRows.Reset();
+	CompactSceneId = NAME_None;
+	CompactIndex = 0;
+	bCompactPlaying = false;
+}
+
+void AAPStoryDialogueController::CloseCompactScene(bool bFinished)
+{
+	if (!bCompactPlaying) return;
+	const FName Scene = CompactSceneId;
+	UAPQuestDialogueWidget* Quest = QuestWidget;
+	UAPMiniDialogueWidget* Mini = MiniWidget;
+	ClearCompactScene();
+	// Only request a pop if this dialogue is on top of the UI stack.
+	UGameInstance* GI = GetGameInstance();
+	UAPUIManagerSubsystem* Manager = IsValid(GI) ? GI->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	UAPUserWidget* Widget = Quest ? static_cast<UAPUserWidget*>(Quest) : static_cast<UAPUserWidget*>(Mini);
+	if (IsValid(Manager) && Manager->GetTopWidget() == Widget) Manager->RequestPopWidget();
+	if (bFinished) OnCompactSceneFinished.Broadcast(Scene);
+	else OnCompactSceneCancelled.Broadcast(Scene);
 }
 
 void AAPStoryDialogueController::HandleAdvanceRequested()

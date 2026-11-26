@@ -11,6 +11,7 @@ class UUserWidget;
 class UAPUserWidget;
 class UAPInventoryWidget;
 class UAPSkillBookWidget;
+class UAPDungeonResultWidget;
 struct FInputActionValue;
 
 /** Owns click-to-move and mouse camera controls for the local player. */
@@ -57,6 +58,10 @@ public:
 	/** Opens the character window unless it is already open; used after equipping from inventory. */
 	UFUNCTION(BlueprintCallable, Category = "UI|Character")
 	void OpenCharacterWindow();
+
+	/** Opens the finished stage's result WBP. Returns the current widget if it is already open. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Dungeon Result")
+	UAPDungeonResultWidget* OpenDungeonResult();
 
 protected:
 	virtual void BeginPlay() override;
@@ -140,6 +145,16 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAPUserWidget> GameScreenWidget;
+
+	/** WBP child of UAPDungeonResultWidget, shown when FinishDungeon is called. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dungeon Result")
+	TSubclassOf<UAPDungeonResultWidget> DungeonResultWidgetClass;
+
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dungeon Result")
+	int32 DungeonResultZOrder = 30;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAPDungeonResultWidget> DungeonResultWidget;
 
 	/** Assign the final inventory WBP (derived from UAPInventoryWidget) in the controller Blueprint. */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|Inventory")

@@ -103,6 +103,7 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 	const AAPPlayerState* AttackerState = EventInstigator ? EventInstigator->GetPlayerState<AAPPlayerState>() : nullptr;
 	const float GapMultiplier = AttackerState ? UAPProgressionLibrary::GetLevelGapDamageMultiplier(AttackerState->GetCharacterLevel(), EnemyLevel) : 1.0f;
 	const float FinalDamage = UAPProgressionLibrary::ApplyDefense(DamageAmount * GapMultiplier, Defense, EnemyLevel);
+	if (AttackerState && FinalDamage > 0.0f) bWasDamagedByPlayer = true;
 	CurrentHealth = FMath::Max(0.0f, CurrentHealth - FinalDamage);
 
 	// Being attacked is a direct aggro event, even when the player struck from

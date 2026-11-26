@@ -3,6 +3,7 @@
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Core/APGameMode.h"
 #include "Arpiel/MMO/APMMOLibrary.h"
+#include "Blueprint/UserWidget.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -23,16 +24,27 @@ AAPZonePortal::AAPZonePortal()
 
 void AAPZonePortal::HandleOverlap(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, int32, bool, const FHitResult&)
 {
-	if (!HasAuthority() || !bTravelOnOverlap) return;
+	if (!HasAuthority() || !bTravelOnOverlap || PopupWidgetClass || !DungeonId.IsNone()) return;
 	if (const APawn* Pawn = Cast<APawn>(OtherActor))
 	{
 		UsePortal(Pawn->GetPlayerState<AAPPlayerState>());
 	}
 }
 
+bool AAPZonePortal::CanInteract(const APawn* Player) const
+{
+	return IsValid(Player) && FVector::DistSquared2D(GetActorLocation(), Player->GetActorLocation()) <= FMath::Square(InteractionRange);
+}
+
 bool AAPZonePortal::UsePortal(AAPPlayerState* Player)
 {
-	if (!HasAuthority() || !Player || TargetMap.IsNull()) return false;
+	if (!HasAuthority() || !Player) return false;
+	if (!DungeonId.IsNone())
+	{
+		UAPMMOLibrary::Notify(Player, TEXT("던전 입구입니다. 상호작용해서 입장 창을 열어 주세요."));
+		return false;
+	}
+	if (TargetMap.IsNull()) return false;
 	if (Player->GetCharacterLevel() < RequiredLevel)
 	{
 		UAPMMOLibrary::Notify(Player, FString::Printf(TEXT("레벨 %d 이상만 입장할 수 있습니다."), RequiredLevel));

@@ -21,6 +21,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPOnChatMessageReceived, const FAPC
  *   /invite Name  /leave  /kick Name  /leader Name               (party)
  *   /gcreate GuildName  /ginvite Name  /gleave  /gkick Name  /gpromote Name  /gdemote Name  /gnotice text  (guild)
  *   /friend Name  /unfriend Name  /trade Name  /accept  /decline  /who
+ *   /감정표현 (/emotes)  and any emote registered on the character Blueprint, e.g. /인사
  */
 UCLASS(ClassGroup = (MMO), BlueprintType, meta = (BlueprintSpawnableComponent))
 class ARPIEL_API UAPChatComponent : public UActorComponent

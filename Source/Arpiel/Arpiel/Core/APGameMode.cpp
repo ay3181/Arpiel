@@ -14,6 +14,8 @@
 #include "Arpiel/MMO/APMMOLibrary.h"
 #include "Arpiel/MMO/APPartySubsystem.h"
 #include "Arpiel/MMO/APPersistenceLibrary.h"
+#include "Arpiel/MMO/APInstanceSubsystem.h"
+#include "Arpiel/MMO/APPartyFinderSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -28,6 +30,28 @@ AAPGameMode::AAPGameMode()
 	PlayerControllerClass = AAPPlayerController::StaticClass();
 	PlayerStateClass = AAPPlayerState::StaticClass();
 	GameStateClass = AAPGameState::StaticClass();
+}
+
+AActor* AAPGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	// Use the same authored start even when another player already occupies it.
+	// The map designer controls the allowed spawn location.
+	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
+	{
+		if (UAPInstanceSubsystem::IsInstanceLevel(It->GetLevel())) continue; // never spawn into a training arena copy
+		return *It;
+	}
+	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+APawn* AAPGameMode::SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform)
+{
+	UClass* PawnClass = NewPlayer ? GetDefaultPawnClassForController(NewPlayer) : nullptr;
+	if (!PawnClass || !GetWorld()) return nullptr;
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = NewPlayer;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	return GetWorld()->SpawnActor<APawn>(PawnClass, SpawnTransform, SpawnParams);
 }
 
 void AAPGameMode::InitGameState()
@@ -99,7 +123,7 @@ void AAPGameMode::ApplyLocalProfile(AAPPlayerState* PlayerState, FAPPendingLogin
 	// The listen-server host / standalone player did not connect through a URL: use its GameInstance profile.
 	const UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>();
 	if (!GameInstance) return;
-	if (Login.AccountId.IsEmpty() || Login.AccountId.Contains(TEXT("NULL"))) Login.AccountId = GameInstance->GetAccountId();
+	if (Login.AccountId.IsEmpty() || Login.AccountId.Contains(TEXT("NULL"))) Login.AccountId = GameInstance->GetActiveCharacterAccountId();
 	if (Login.FamilyName.IsEmpty()) Login.FamilyName = GameInstance->GetPlayerFamilyName().ToString();
 	if (Login.GivenName.IsEmpty()) Login.GivenName = GameInstance->GetPlayerGivenName().ToString();
 	if (Login.CharacterRowName.IsNone()) Login.CharacterRowName = GameInstance->GetSelectedCharacterRowName();
@@ -149,14 +173,8 @@ void AAPGameMode::PostLogin(APlayerController* NewPlayer)
 
 	Super::PostLogin(NewPlayer);
 
-	// Same map as the last save: continue where the player logged out (towns/fields only).
-	if (bLoaded && !bIsDungeonMode && SaveData.bHasLastLocation && GetWorld() && SaveData.LastMapName == GetWorld()->GetMapName())
-	{
-		if (APawn* Pawn = NewPlayer->GetPawn())
-		{
-			Pawn->TeleportTo(SaveData.LastLocation, Pawn->GetActorRotation(), false, true);
-		}
-	}
+	// Every login starts at the map's authored PlayerStart. Saved coordinates may be
+	// outside the current walkable area after a map edit or overlap another player.
 
 	if (PlayerState && GetNetMode() != NM_Standalone)
 	{
@@ -168,6 +186,8 @@ void AAPGameMode::Logout(AController* Exiting)
 {
 	if (AAPPlayerState* PlayerState = Exiting ? Exiting->GetPlayerState<AAPPlayerState>() : nullptr)
 	{
+		if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->HandleLogout(PlayerState);
+		if (UAPPartyFinderSubsystem* Finder = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPPartyFinderSubsystem>() : nullptr) Finder->HandleLogout(PlayerState);
 		if (GetNetMode() != NM_Standalone && !bSavedForTravel) UAPPersistenceLibrary::SavePlayer(PlayerState);
 		if (UGameInstance* GameInstance = GetGameInstance())
 		{
@@ -224,6 +244,7 @@ AActor* AAPGameMode::FindRespawnPoint(AController* Controller) const
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
 	{
 		if (!Tag.IsNone() && It->PlayerStartTag != Tag) continue;
+		if (UAPInstanceSubsystem::IsInstanceLevel(It->GetLevel())) continue;
 		const double Distance = DeathLocation ? FVector::DistSquared(*DeathLocation, It->GetActorLocation()) : 0.0;
 		if (!Best || Distance < BestDistance) { Best = *It; BestDistance = Distance; }
 	}
@@ -245,11 +266,41 @@ void AAPGameMode::RespawnPlayer(AController* Controller)
 		Controller->UnPossess();
 		OldPawn->Destroy();
 	}
-	AActor* Start = FindRespawnPoint(Controller);
-	if (!Start) Start = FindPlayerStart(Controller);
-	RestartPlayerAtPlayerStart(Controller, Start);
+	FTransform InstanceSpot;
+	const UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this);
+	if (Instances && PlayerState && Instances->GetRespawnTransform(PlayerState, InstanceSpot))
+	{
+		// Died inside a dungeon copy: come back at its entrance.
+		RestartPlayerAtTransform(Controller, InstanceSpot);
+	}
+	else
+	{
+		AActor* Start = FindRespawnPoint(Controller);
+		if (!Start) Start = FindPlayerStart(Controller);
+		RestartPlayerAtPlayerStart(Controller, Start);
+	}
 	DeathLocations.Remove(Key);
 	if (AAPPlayerController* PlayerController = Cast<AAPPlayerController>(Controller)) PlayerController->ClientOnPlayerRespawned();
+}
+
+void AAPGameMode::RespawnPlayerAtTransform(AController* Controller, const FTransform& Transform)
+{
+	if (!Controller) return;
+	const TWeakObjectPtr<AController> Key(Controller);
+	if (FTimerHandle* Timer = RespawnTimers.Find(Key)) GetWorldTimerManager().ClearTimer(*Timer);
+	RespawnTimers.Remove(Key);
+	DeathLocations.Remove(Key);
+
+	AAPPlayerState* PlayerState = Controller->GetPlayerState<AAPPlayerState>();
+	const bool bWasDead = PlayerState && PlayerState->IsDead();
+	if (bWasDead) PlayerState->Revive(GetDefault<UAPMMOSettings>()->RespawnHealthPercent);
+	if (APawn* OldPawn = Controller->GetPawn())
+	{
+		Controller->UnPossess();
+		OldPawn->Destroy();
+	}
+	RestartPlayerAtTransform(Controller, Transform);
+	if (AAPPlayerController* PlayerController = Cast<AAPPlayerController>(Controller); PlayerController && bWasDead) PlayerController->ClientOnPlayerRespawned();
 }
 
 // ------------------------------------------------------------------ zones
@@ -307,7 +358,14 @@ bool AAPGameMode::TravelPlayerToZone(AAPPlayerState* Player, const TSoftObjectPt
 
 void AAPGameMode::RequestReturnToTown(APlayerController* Requester, FName TownLevelName)
 {
-	if (!Requester || !bIsDungeonMode) return;
+	if (!Requester) return;
+	// Instanced dungeon: the result window's town button simply leaves the copy.
+	if (AAPPlayerState* RequesterState = Requester->GetPlayerState<AAPPlayerState>(); RequesterState && RequesterState->IsInDungeonInstance())
+	{
+		if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->LeaveInstance(RequesterState);
+		return;
+	}
+	if (!bIsDungeonMode) return;
 	const AAPGameState* State = GetGameState<AAPGameState>();
 	if (!State || !State->GetDungeonResult().bFinished) return;
 	const TSoftObjectPtr<UWorld>& TownMap = GetDefault<UAPMMOSettings>()->TownMap;
@@ -330,3 +388,6 @@ void AAPGameMode::RequestReturnToTown(APlayerController* Requester, FName TownLe
 	ReturnToTownVotes.Reset();
 	GetWorld()->ServerTravel(Destination + (GetNetMode() == NM_ListenServer ? TEXT("?listen") : TEXT("")), false);
 }
+
+// ------------------------------------------------------------------ training ground
+

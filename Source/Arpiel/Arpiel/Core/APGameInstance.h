@@ -4,6 +4,7 @@
 #include "Engine/GameInstance.h"
 #include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Arpiel/Item/APItemTypes.h"
+#include "Arpiel/MMO/APDungeonTypes.h"
 #include "APGameInstance.generated.h"
 
 class AAPPlayerState;
@@ -50,6 +51,8 @@ struct FAPPlayerRuntimeSnapshot
 	UPROPERTY() TArray<FName> SkillQuickslotSkills;
 	UPROPERTY() FName UltimateSkill;
 	UPROPERTY() float UltimateGauge = 0.0f;
+	UPROPERTY() FString DailyDayKey;
+	UPROPERTY() TArray<FAPDailyEntryCount> DailyEntries;
 	UPROPERTY() TArray<FAPItemSlot> ConsumableInventory;
 	UPROPERTY() TArray<FAPItemSlot> MaterialInventory;
 	UPROPERTY() TArray<FAPItemSlot> GrowthInventory;
@@ -98,6 +101,10 @@ public:
 	/** Login id sent to servers (save key). Defaults to "<machine>_<user>"; set it from a login screen. */
 	UFUNCTION(BlueprintPure, Category = "Online") FString GetAccountId() const;
 	UFUNCTION(BlueprintCallable, Category = "Online") void SetAccountId(const FString& InAccountId);
+	/** A roster slot gets a separate server save while keeping the login account unchanged. */
+	UFUNCTION(BlueprintPure, Category = "Online") FString GetActiveCharacterAccountId() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Character") int32 GetSelectedCharacterSlot() const { return SelectedCharacterSlot; }
+	void SetSelectedCharacterSlot(int32 InSlot) { SelectedCharacterSlot = InSlot; }
 	/** Row name of the selected character (sent to the server on join). */
 	UFUNCTION(BlueprintPure, Category = "Online") FName GetSelectedCharacterRowName() const { return SelectedPlayerCharacterData.RowName; }
 	/** Character DataTable the server resolves "Char=" options against. */
@@ -133,6 +140,7 @@ private:
 	UPROPERTY(Transient) FString PlayerGivenName = TEXT("치유");
 	UPROPERTY(Transient) FString PlayerGuildName = TEXT("무소속");
 	UPROPERTY(Transient) FString AccountId;
+	UPROPERTY(Transient) int32 SelectedCharacterSlot = INDEX_NONE;
 	/** Used until character creation selects a row at runtime. */
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Character") FDataTableRowHandle DefaultPlayerCharacterData;
 	UPROPERTY(Transient) FDataTableRowHandle SelectedPlayerCharacterData;

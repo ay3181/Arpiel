@@ -6,6 +6,7 @@
 #include "Arpiel/Item/APItemTypes.h"
 #include "Arpiel/MMO/APSocialComponent.h"
 #include "Arpiel/MMO/APTradeComponent.h"
+#include "Arpiel/Core/APGameState.h"
 #include "APPlayerController.generated.h"
 
 class AActor;
@@ -25,8 +26,13 @@ class UAPTradeWidget;
 class UAPShopWidget;
 class UAPInvitePopupWidget;
 class AAPShopNPC;
+class UAPDungeonEntryWidget;
+class UAPDungeonReadyCheckWidget;
+class UAPPartyFinderComponent;
+class ULevelStreamingDynamic;
 class AAPTreasureChest;
 class AAPLootDrop;
+class AAPZonePortal;
 class APNPCBase;
 struct FInputActionValue;
 
@@ -79,6 +85,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "UI|Dungeon Result")
 	UAPDungeonResultWidget* OpenDungeonResult();
 
+	/** Common entry point for NPCs, portals, chests, loot and town buses. */
+	UFUNCTION(BlueprintCallable, Category = "Interaction")
+	void Interact(AActor* Target);
+
+	/** Interacts with the closest available actor in range (Z key). */
+	UFUNCTION(BlueprintCallable, Category = "Interaction")
+	void InteractNearest();
+
+	/** Opens the popup assigned on a nearby portal. Called by Z or right click. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Portal")
+	void OpenPortalPopup(AAPZonePortal* Portal);
+	/** Bind the popup WBP's confirm button to this function. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Portal")
+	void ConfirmPortalTravel();
+	/** Bind the popup WBP's cancel button to this function. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Portal")
+	void ClosePortalPopup();
+
 	// ---------------------------------------------------------------- MMO components
 	UFUNCTION(BlueprintPure, Category = "MMO") UAPChatComponent* GetChat() const { return ChatComponent; }
 	UFUNCTION(BlueprintPure, Category = "MMO") UAPSocialComponent* GetSocial() const { return SocialComponent; }
@@ -92,12 +116,19 @@ public:
 	/** Puts keyboard focus into the chat input (Enter key). */
 	UFUNCTION(BlueprintCallable, Category = "UI|MMO") void FocusChat();
 	UFUNCTION(BlueprintCallable, Category = "UI|MMO") void OpenShop(AAPShopNPC* Shop);
+	/** Dungeon / training entry window for an NPC or portal (WidgetClass empty = DungeonEntryWidgetClass). */
+	UFUNCTION(BlueprintCallable, Category = "UI|Dungeon") void OpenDungeonEntry(FName DungeonId, AActor* Source, TSubclassOf<UAPDungeonEntryWidget> WidgetClass);
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void TogglePartyFinder();
+	UFUNCTION(BlueprintPure, Category = "MMO") UAPPartyFinderComponent* GetPartyFinder() const { return PartyFinderComponent; }
 	UFUNCTION(BlueprintPure, Category = "UI|MMO") UAPChatWidget* GetChatWidget() const { return ChatWidget; }
 
 	/** Console shortcut: "Chat /p hello", "Chat /invite 이름" ... */
 	UFUNCTION(Exec) void Chat(const FString& Line);
 
 	// ---------------------------------------------------------------- Server requests
+	/** Dungeon entry window "enter" (Source = the NPC / portal it was opened from). */
+	UFUNCTION(Server, Reliable) void ServerRequestDungeon(FName DungeonId, int32 Difficulty, AActor* Source);
+	UFUNCTION(Server, Reliable) void ServerRespondDungeonReadyCheck(int32 CheckId, bool bAccept);
 	UFUNCTION(Server, Reliable) void ServerBuyFromShop(AAPShopNPC* Shop, int32 EntryIndex, int32 Count);
 	UFUNCTION(Server, Reliable) void ServerSellToShop(AAPShopNPC* Shop, EAPItemCategory Category, int32 SlotIndex, int32 Count);
 	/** Dungeon result "Return to town" in online games. */
@@ -111,12 +142,29 @@ public:
 	UFUNCTION(Client, Reliable) void ClientOnPlayerDied(float RespawnDelay);
 	UFUNCTION(Client, Reliable) void ClientOnPlayerRespawned();
 
+	// ---------------------------------------------------------------- Dungeon instances (UAPInstanceSubsystem)
+	/** In-dungeon HUD leave button / result window "town" button. */
+	UFUNCTION(Server, Reliable) void ServerLeaveInstance();
+	/** Client: load the party's private dungeon copy (same package name as the server's). */
+	UFUNCTION(Client, Reliable) void ClientLoadInstance(const TSoftObjectPtr<UWorld>& Map, FName PackageName, const FTransform& Transform);
+	UFUNCTION(Client, Reliable) void ClientUnloadInstance(FName PackageName);
+	UFUNCTION(Server, Reliable) void ServerInstanceReady(FName PackageName);
+	/** Party member: the leader wants to enter (accept / decline popup). */
+	UFUNCTION(Client, Reliable) void ClientDungeonReadyCheck(int32 CheckId, FName DungeonId, int32 Difficulty, const FString& LeaderName, float Seconds);
+	UFUNCTION(Client, Reliable) void ClientDungeonReadyCheckEnded(int32 CheckId);
+	/** Personal dungeon result (opens the Dungeon Result widget). */
+	UFUNCTION(Client, Reliable) void ClientShowInstanceResult(const FAPDungeonResult& Result);
+	/** Server: moves the pawn and tells the owning client (stops click-to-move first). */
+	void TeleportPawnAuthoritative(const FVector& Location, const FRotator& Rotation);
+	UFUNCTION(Client, Reliable) void ClientTeleportPawn(FVector Location, FRotator Rotation);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void BeginPlayingState() override;
 	virtual void SetupInputComponent() override;
 	virtual void PlayerTick(float DeltaTime) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void OnRep_PlayerState() override;
 
 	/** Creates the town or dungeon game-screen widget for the current map. */
 	UFUNCTION(BlueprintCallable, Category = "UI")
@@ -261,10 +309,32 @@ private:
 	/** Fallback shop window when the shop NPC has none assigned. */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPShopWidget> DefaultShopWidgetClass;
 	UPROPERTY(Transient) TObjectPtr<UAPShopWidget> ShopWidget;
+	/** Default dungeon entry window (child of UAPDungeonEntryWidget); NPCs / portals may override it. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dungeon") TSubclassOf<UAPDungeonEntryWidget> DungeonEntryWidgetClass;
+	/** Party ready-check popup (child of UAPDungeonReadyCheckWidget). Empty = members auto-accept. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dungeon") TSubclassOf<UAPDungeonReadyCheckWidget> DungeonReadyCheckWidgetClass;
+	/** Party finder board (child of UAPPartyFinderWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> PartyFinderWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> PartyFinderAction;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<UAPPartyFinderComponent> PartyFinderComponent;
+	UPROPERTY(Transient) TObjectPtr<UAPDungeonEntryWidget> DungeonEntryWidget;
+	UPROPERTY(Transient) TObjectPtr<UAPDungeonReadyCheckWidget> DungeonReadyCheckWidget;
+	UPROPERTY(Transient) TMap<FName, TObjectPtr<ULevelStreamingDynamic>> ClientInstanceLevels;
+	TSet<FName> ReportedInstanceLevels;
+	FTimerHandle InstanceLevelPollHandle;
+	void PollInstanceLevels();
+	void TogglePartyFinderInput(const FInputActionValue& Value);
+	/** Local: follow our PlayerState's dungeon state (HUD swap + hiding the other level). */
+	void BindPlayerStateEvents();
+	void HandleInstanceChanged();
+	TWeakObjectPtr<class AAPPlayerState> BoundPlayerState;
+	FDelegateHandle InstanceChangedHandle;
 	/** Party/guild/trade invite popup (child of UAPInvitePopupWidget). */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPInvitePopupWidget> InvitePopupWidgetClass;
 	UPROPERTY(Transient) TObjectPtr<UAPInvitePopupWidget> InvitePopupWidget;
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") int32 PopupZOrder = 40;
+	UPROPERTY(Transient) TObjectPtr<AAPZonePortal> ActivePortal;
+	UPROPERTY(Transient) TObjectPtr<UUserWidget> ActivePortalPopup;
 
 	UFUNCTION() void HandleInviteReceived(EAPInviteType InviteType, const FString& InviterName, const FString& Context);
 	UFUNCTION() void HandleTradeUpdated(const FAPTradeView& View);
@@ -277,11 +347,12 @@ private:
 
 	UFUNCTION(Server, Reliable) void ServerCastSkill(FName SkillId, FVector_NetQuantize Center, AActor* TargetActor);
 	UFUNCTION(Server, Reliable) void ServerInteractWorldObject(AActor* Target);
+	UFUNCTION(Server, Reliable) void ServerConfirmPortalTravel(AAPZonePortal* Portal);
 	UFUNCTION(Server, Reliable) void ServerDebugRefillMana();
 	UFUNCTION(Client, Reliable) void ClientChestOpened(AAPTreasureChest* Chest, const TArray<FDataTableRowHandle>& GrantedItems);
 	/** Server: commits and runs a skill at Center (authoritative version of DebugSkill). */
 	void CastSkillAuthoritative(FName SkillId, FVector Center, AActor* TargetActor);
-	/** Server: right-click interaction with chests / loot / portals. */
+	/** Server: interaction with chests, loot and travel actors. */
 	void InteractWorldObjectAuthoritative(AActor* Target);
 
 	float NextBasicAttackTime = 0.0f;

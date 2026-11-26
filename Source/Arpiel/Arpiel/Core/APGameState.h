@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameState.h"
+#include "Arpiel/Item/APItemTypes.h"
 #include "APGameState.generated.h"
 
 class AController;
@@ -33,6 +34,16 @@ struct FAPDungeonResult
 	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 GoldEarned = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 ExperienceEarned = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") EAPDungeonGrade Grade = EAPDungeonGrade::S;
+
+	// ---- Instanced dungeons (personal result) ----
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") FName DungeonId;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") FText DungeonName;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") FText DifficultyName;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") bool bCleared = false;
+	/** Clear reward (not included in ExperienceEarned / GoldEarned). */
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 ClearExperience = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") int32 ClearGold = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "Dungeon|Result") TArray<FAPItemSlot> RewardItems;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPOnDungeonResultReady, FAPDungeonResult, Result);
@@ -68,6 +79,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Dungeon|Result")
 	FAPDungeonResult GetDungeonResult() const { return DungeonResult; }
+
+	/** S..C from clear time / incapacitations / kills (F when abandoned or failed). */
+	static EAPDungeonGrade CalculateGrade(const FAPDungeonResult& Result);
 
 	void RegisterDestructibleDestroyed(AAPDestructibleObject* Object);
 	void RegisterPlayerHit();

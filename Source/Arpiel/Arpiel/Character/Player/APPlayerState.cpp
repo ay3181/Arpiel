@@ -2,12 +2,14 @@
 
 #include "AbilitySystemComponent.h"
 #include "Arpiel/Core/APGameInstance.h"
+#include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/Core/APGameState.h"
 #include "Arpiel/Gameplay/APAttributeSet.h"
 #include "Arpiel/Item/APEquipmentComponent.h"
 #include "Arpiel/Item/APInventoryComponent.h"
 #include "Arpiel/Item/APQuickslotComponent.h"
 #include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
+#include "Arpiel/MMO/APInstanceSubsystem.h"
 #include "Arpiel/MMO/APQuestComponent.h"
 #include "Arpiel/Item/APItemDataAsset.h"
 #include "GameFramework/PlayerController.h"
@@ -47,6 +49,8 @@ void AAPPlayerState::Tick(float DeltaTime)
 	// All stat changes are server authoritative; clients receive them through attribute replication.
 	if (!HasAuthority()) return;
 	UpdateCombatState(); UpdateTownRegeneration(DeltaTime); UpdateManaRegeneration(DeltaTime);
+	DailyRefreshElapsed += DeltaTime;
+	if (DailyRefreshElapsed >= 30.0f) { DailyRefreshElapsed = 0.0f; RefreshDailyCounters(); }
 }
 UAbilitySystemComponent* AAPPlayerState::GetAbilitySystemComponent() const { return AbilitySystemComponent; }
 UAPItemDataAsset* AAPPlayerState::ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow)
@@ -127,6 +131,7 @@ void AAPPlayerState::AddGold(int32 Amount)
 	if (Gold > PreviousGold)
 	{
 		if (AAPGameState* State = GetWorld()->GetGameState<AAPGameState>()) State->RegisterGoldEarned(Gold - PreviousGold);
+		UAPInstanceSubsystem::NotifyEarned(this, Gold - PreviousGold, 0);
 	}
 	if (Gold != PreviousGold) OnGoldChanged.Broadcast(Gold);
 }
@@ -143,6 +148,9 @@ void AAPPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME_CONDITION(AAPPlayerState, UltimateGauge, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AAPPlayerState, bSkillUnlocksEnabled, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(AAPPlayerState, Friends, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, DailyEntries, COND_OwnerOnly);
+	DOREPLIFETIME(AAPPlayerState, ActiveDungeonId);
+	DOREPLIFETIME(AAPPlayerState, ActiveInstancePackage);
 	DOREPLIFETIME(AAPPlayerState, CharacterClass);
 	DOREPLIFETIME(AAPPlayerState, bIsInCombat);
 	DOREPLIFETIME(AAPPlayerState, FamilyName);
@@ -186,6 +194,7 @@ void AAPPlayerState::GainExperience(int32 Amount)
 	if (!HasAuthority() || Amount <= 0 || IsDead()) return;
 	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) return;
 	if (AAPGameState* State = GetWorld()->GetGameState<AAPGameState>()) State->RegisterExperienceEarned(Amount);
+	UAPInstanceSubsystem::NotifyEarned(this, 0, Amount);
 	float NewExperience = Attributes->GetExperience() + Amount;
 	while (FMath::RoundToInt(Attributes->GetLevel()) < GetMaxLevel() && NewExperience >= Attributes->GetExperienceToNextLevel()) { NewExperience -= Attributes->GetExperienceToNextLevel(); LevelUp(); }
 	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) NewExperience = 0.0f;
@@ -287,7 +296,8 @@ void AAPPlayerState::UpdateTownRegeneration(float DeltaTime)
 {
 	if (!HasAuthority()) return;
 	const AAPGameState* State = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
-	if (!State || State->IsInDungeon() || IsDead() || (GetHealth() >= GetMaxHealth() && GetMana() >= GetMaxMana())) { TownRegenerationElapsed = 0.0f; return; }
+	// A training arena counts as a dungeon (no town regeneration).
+	if (!State || State->IsInDungeon() || bHasInstanceReturn || IsInDungeonInstance() || IsDead() || (GetHealth() >= GetMaxHealth() && GetMana() >= GetMaxMana())) { TownRegenerationElapsed = 0.0f; return; }
 	TownRegenerationElapsed += DeltaTime;
 	while (TownRegenerationElapsed >= 1.0f) { TownRegenerationElapsed -= 1.0f; RestoreHealth(GetMaxHealth() * TownRegenerationPercentPerSecond); RestoreMana(GetMaxMana() * TownRegenerationPercentPerSecond); }
 }
@@ -295,7 +305,7 @@ void AAPPlayerState::UpdateManaRegeneration(float DeltaTime)
 {
 	// Town has its own (faster) regeneration; this covers dungeons/combat.
 	const AAPGameState* State = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
-	if (!HasAuthority() || !State || !State->IsInDungeon() || IsDead() || GetMana() >= GetMaxMana()) { ManaRegenerationElapsed = 0.0f; return; }
+	if (!HasAuthority() || !State || !(State->IsInDungeon() || bHasInstanceReturn || IsInDungeonInstance()) || IsDead() || GetMana() >= GetMaxMana()) { ManaRegenerationElapsed = 0.0f; return; }
 	ManaRegenerationElapsed += DeltaTime;
 	constexpr float Step = 0.25f; // apply in small steps instead of every frame
 	while (ManaRegenerationElapsed >= Step) { ManaRegenerationElapsed -= Step; RestoreMana(Attributes->GetManaRegeneration() * Step); }
@@ -649,7 +659,16 @@ void AAPPlayerState::ExportSaveData(FAPPlayerSaveData& OutData) const
 	if (SkillQuickslots) SkillQuickslots->GetAssignedSkills(OutData.SkillQuickslotSkills, OutData.UltimateSkill);
 	if (Quests) Quests->ExportProgress(OutData.ActiveQuests, OutData.CompletedQuests);
 	OutData.Friends = Friends;
-	if (const APawn* Pawn = GetPawn(); Pawn && !IsDead())
+	OutData.DailyDayKey = DailyDayKey;
+	OutData.DailyEntries = DailyEntries;
+	if (bHasInstanceReturn)
+	{
+		// Dungeon copies are temporary; logging back in puts the player where they entered from.
+		OutData.LastMapName = GetWorld() ? GetWorld()->GetMapName() : FString();
+		OutData.LastLocation = InstanceReturnTransform.GetLocation();
+		OutData.bHasLastLocation = true;
+	}
+	else if (const APawn* Pawn = GetPawn(); Pawn && !IsDead())
 	{
 		OutData.LastMapName = GetWorld() ? GetWorld()->GetMapName() : FString();
 		OutData.LastLocation = Pawn->GetActorLocation();
@@ -695,7 +714,106 @@ void AAPPlayerState::ImportSaveData(const FAPPlayerSaveData& InData)
 	}
 	if (Quests) Quests->ImportProgress(InData.ActiveQuests, InData.CompletedQuests);
 	Friends = InData.Friends;
+	SetDailyEntries(InData.DailyDayKey, InData.DailyEntries);
 	OnGoldChanged.Broadcast(Gold);
 	BroadcastProfileChanged();
 	ForceNetUpdate();
+}
+
+// ------------------------------------------------------------------ Dungeons: daily entries / instance
+
+FString AAPPlayerState::GetCurrentDayKey()
+{
+	const int32 ResetHour = FMath::Clamp(GetDefault<UAPMMOSettings>()->DailyResetHour, 0, 23);
+	const FDateTime GameDay = FDateTime::Now() - FTimespan::FromHours(ResetHour);
+	return GameDay.ToString(TEXT("%Y-%m-%d"));
+}
+
+int32 AAPPlayerState::GetDailyLimit(FName DungeonId) const
+{
+	const FAPDungeonRow* Row = UAPDungeonLibrary::FindDungeonRow(DungeonId);
+	return Row ? FMath::Max(0, Row->DailyLimit) : 0;
+}
+
+int32 AAPPlayerState::GetRemainingEntries(FName DungeonId) const
+{
+	const int32 Limit = GetDailyLimit(DungeonId);
+	if (Limit <= 0) return -1;
+	// The server resets the counters when the day changes; the owner only reads the replicated values.
+	if (HasAuthority() && DailyDayKey != GetCurrentDayKey()) return Limit;
+	const FAPDailyEntryCount* Entry = DailyEntries.FindByPredicate([DungeonId](const FAPDailyEntryCount& Count) { return Count.DungeonId == DungeonId; });
+	return FMath::Max(0, Limit - (Entry ? Entry->Used : 0));
+}
+
+void AAPPlayerState::RefreshDailyCounters()
+{
+	if (!HasAuthority()) return;
+	const FString Today = GetCurrentDayKey();
+	if (DailyDayKey == Today) return;
+	DailyDayKey = Today;
+	if (!DailyEntries.IsEmpty())
+	{
+		DailyEntries.Reset();
+		BroadcastProfileChanged();
+		ForceNetUpdate();
+	}
+}
+
+bool AAPPlayerState::ConsumeDungeonEntry(FName DungeonId)
+{
+	if (!HasAuthority()) return false;
+	RefreshDailyCounters();
+	if (GetDailyLimit(DungeonId) <= 0) return true; // unlimited
+	if (GetRemainingEntries(DungeonId) <= 0) return false;
+	FAPDailyEntryCount* Entry = DailyEntries.FindByPredicate([DungeonId](const FAPDailyEntryCount& Count) { return Count.DungeonId == DungeonId; });
+	if (!Entry) { Entry = &DailyEntries.AddDefaulted_GetRef(); Entry->DungeonId = DungeonId; }
+	++Entry->Used;
+	BroadcastProfileChanged();
+	ForceNetUpdate();
+	return true;
+}
+
+void AAPPlayerState::RefundDungeonEntry(FName DungeonId)
+{
+	if (!HasAuthority()) return;
+	FAPDailyEntryCount* Entry = DailyEntries.FindByPredicate([DungeonId](const FAPDailyEntryCount& Count) { return Count.DungeonId == DungeonId; });
+	if (!Entry || Entry->Used <= 0) return;
+	--Entry->Used;
+	BroadcastProfileChanged();
+	ForceNetUpdate();
+}
+
+void AAPPlayerState::SetDailyEntries(const FString& InDayKey, const TArray<FAPDailyEntryCount>& InEntries)
+{
+	if (!HasAuthority()) return;
+	DailyDayKey = InDayKey;
+	DailyEntries = InEntries;
+	RefreshDailyCounters();
+	BroadcastProfileChanged();
+}
+
+void AAPPlayerState::SetActiveInstance(FName DungeonId, FName PackageName)
+{
+	if (!HasAuthority()) return;
+	ActiveDungeonId = DungeonId;
+	ActiveInstancePackage = PackageName;
+	ForceNetUpdate();
+	OnRep_Instance();
+}
+
+void AAPPlayerState::ClearInstance()
+{
+	if (!HasAuthority()) return;
+	bHasInstanceReturn = false;
+	if (ActiveDungeonId.IsNone() && ActiveInstancePackage.IsNone()) return;
+	ActiveDungeonId = NAME_None;
+	ActiveInstancePackage = NAME_None;
+	ForceNetUpdate();
+	OnRep_Instance();
+}
+
+void AAPPlayerState::OnRep_Instance()
+{
+	OnInstanceChanged.Broadcast();
+	BroadcastProfileChanged();
 }

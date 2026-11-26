@@ -66,21 +66,10 @@ void AAPGameState::FinishDungeon(bool bAbandoned)
 	if (!HasAuthority() || !bIsInDungeon || DungeonResult.bFinished) return;
 	DungeonResult.ClearTimeSeconds = FMath::Max(0, FMath::FloorToInt(GetWorld()->GetTimeSeconds() - StageStartTime));
 	DungeonResult.bAbandoned = bAbandoned;
+	DungeonResult.bCleared = !bAbandoned;
 	DungeonResult.bFinished = true;
 
-	if (bAbandoned) DungeonResult.Grade = EAPDungeonGrade::F;
-	else
-	{
-		// Inclusive minute boundaries: 12:00 is S, 20:00 is A, 30:00 is B.
-		EAPDungeonGrade TimeGrade = DungeonResult.ClearTimeSeconds <= 720 ? EAPDungeonGrade::S
-			: DungeonResult.ClearTimeSeconds <= 1200 ? EAPDungeonGrade::A
-			: DungeonResult.ClearTimeSeconds <= 1800 ? EAPDungeonGrade::B : EAPDungeonGrade::C;
-		EAPDungeonGrade IncapacitationGrade = DungeonResult.IncapacitationCount <= 1 ? EAPDungeonGrade::S
-			: DungeonResult.IncapacitationCount == 2 ? EAPDungeonGrade::A
-			: DungeonResult.IncapacitationCount == 3 ? EAPDungeonGrade::B : EAPDungeonGrade::C;
-		const uint8 MonsterGrade = static_cast<uint8>(DungeonResult.DefeatedMonsterCount == 0 ? EAPDungeonGrade::B : EAPDungeonGrade::S);
-		DungeonResult.Grade = static_cast<EAPDungeonGrade>(FMath::Max(FMath::Max(static_cast<uint8>(TimeGrade), MonsterGrade), static_cast<uint8>(IncapacitationGrade)));
-	}
+	DungeonResult.Grade = CalculateGrade(DungeonResult);
 	OnDungeonResultReady.Broadcast(DungeonResult);
 	ForceNetUpdate();
 }
@@ -100,4 +89,18 @@ void AAPGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AAPGameState, DefeatedEnemyCount);
 	DOREPLIFETIME(AAPGameState, DungeonResult);
+}
+
+EAPDungeonGrade AAPGameState::CalculateGrade(const FAPDungeonResult& Result)
+{
+	if (Result.bAbandoned) return EAPDungeonGrade::F;
+	// Inclusive minute boundaries: 12:00 is S, 20:00 is A, 30:00 is B.
+	const EAPDungeonGrade TimeGrade = Result.ClearTimeSeconds <= 720 ? EAPDungeonGrade::S
+		: Result.ClearTimeSeconds <= 1200 ? EAPDungeonGrade::A
+		: Result.ClearTimeSeconds <= 1800 ? EAPDungeonGrade::B : EAPDungeonGrade::C;
+	const EAPDungeonGrade IncapacitationGrade = Result.IncapacitationCount <= 1 ? EAPDungeonGrade::S
+		: Result.IncapacitationCount == 2 ? EAPDungeonGrade::A
+		: Result.IncapacitationCount == 3 ? EAPDungeonGrade::B : EAPDungeonGrade::C;
+	const uint8 MonsterGrade = static_cast<uint8>(Result.DefeatedMonsterCount == 0 ? EAPDungeonGrade::B : EAPDungeonGrade::S);
+	return static_cast<EAPDungeonGrade>(FMath::Max(FMath::Max(static_cast<uint8>(TimeGrade), MonsterGrade), static_cast<uint8>(IncapacitationGrade)));
 }

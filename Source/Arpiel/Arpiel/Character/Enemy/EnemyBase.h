@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "Arpiel/Gameplay/APProgression.h"
 #include "Engine/DataTable.h"
+#include "Arpiel/Item/APItemTypes.h"
 #include "EnemyBase.generated.h"
 
 class UAnimMontage;
@@ -12,27 +13,6 @@ class UAPDamageNumberComponent;
 class UCapsuleComponent;
 class AAPLootDrop;
 class AAPPlayerState;
-
-/** One possible drop. Rolled independently when the enemy dies. */
-USTRUCT(BlueprintType)
-struct ARPIEL_API FAPLootEntry
-{
-	GENERATED_BODY()
-
-	/** Consumable / equipment DataTable row. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot")
-	FDataTableRowHandle ItemRow;
-
-	/** 0..1 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float DropChance = 0.1f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1"))
-	int32 MinCount = 1;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1"))
-	int32 MaxCount = 1;
-};
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEnemyHealthChanged, float /* NewHealth */, float /* NewMaxHealth */);
 
@@ -103,6 +83,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Stats")
 	void ApplyRankStats();
 
+	/** Server: dungeon difficulty scaling (applied once by the dungeon director). */
+	void ApplyDifficulty(int32 LevelBonus, float InHealthMultiplier, float DamageMultiplier, float RewardMultiplier);
+	bool HasDifficultyApplied() const { return bDifficultyApplied; }
+
 	UFUNCTION(BlueprintPure, Category = "Enemy|Stats")
 	FText GetEnemyDisplayName() const { return EnemyDisplayName; }
 
@@ -157,15 +141,22 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Quest")
 	FName EnemyId;
 
-	/** Independent drop rolls on death. Items appear in a loot bag owned by the killer's party for a while. */
+	/**
+	 * Possible drops. Personal loot: every eligible player (damaged this enemy, or is in the killer's party nearby)
+	 * rolls each entry's DropChance on their own, so players get different items from the same kill.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards")
 	TArray<FAPLootEntry> LootTable;
 
-	/** Loot bag Blueprint. Empty = Project Settings > Arpiel MMO > Default Loot Drop Class. */
+	/** Most items one player gets from one kill (0 = no limit). When more are rolled, a random subset is kept. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards", meta = (ClampMin = "0"))
+	int32 MaxDropsPerPlayer = 0;
+
+	/** Drop Blueprint (one item per drop). Empty = Project Settings > Arpiel MMO > Default Loot Drop Class. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards")
 	TSubclassOf<AAPLootDrop> LootDropClass;
 
-	/** Drop gold in the loot bag instead of adding it directly to the killers. */
+	/** Drop GoldReward as personal gold drops (split between the eligible players) instead of adding it directly. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards")
 	bool bDropGoldAsLoot = false;
 
@@ -325,7 +316,10 @@ private:
 	void AddThreat(APawn* Attacker, float Amount);
 	APawn* SelectTarget();
 	APawn* FindNearestPlayerPawn(float MaxDistance) const;
-	void SpawnLoot(AAPPlayerState* LootOwner);
+	/** Players who get their own loot roll: threat-table contributors + the killer's nearby party. */
+	TArray<AAPPlayerState*> GatherLootReceivers(AAPPlayerState* Killer) const;
+	void SpawnPersonalLoot(const TArray<AAPPlayerState*>& Receivers);
+	bool bDifficultyApplied = false;
 
 	void UpdateAI();
 	void Die(AController* Killer);

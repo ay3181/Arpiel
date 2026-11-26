@@ -95,6 +95,27 @@ struct ARPIEL_API FAPItemSlot
 	bool ResolveRef(const UObject* WorldContextObject);
 };
 
+/** One possible drop (enemy loot tables, dungeon clear rewards). Each entry is rolled on its own. */
+USTRUCT(BlueprintType)
+struct ARPIEL_API FAPLootEntry
+{
+	GENERATED_BODY()
+
+	/** Consumable / equipment DataTable row. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot")
+	FDataTableRowHandle ItemRow;
+
+	/** 0..1 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DropChance = 0.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1"))
+	int32 MinCount = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1"))
+	int32 MaxCount = 1;
+};
+
 /** Helpers shared by every component that replicates FAPItemSlot arrays. */
 namespace APItemSlots
 {

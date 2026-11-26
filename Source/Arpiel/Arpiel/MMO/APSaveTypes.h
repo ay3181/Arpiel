@@ -8,6 +8,7 @@
 #include "GameFramework/SaveGame.h"
 #include "Engine/DataTable.h"
 #include "Arpiel/Item/APItemTypes.h"
+#include "Arpiel/MMO/APDungeonTypes.h"
 #include "Arpiel/MMO/APQuestTypes.h"
 #include "APSaveTypes.generated.h"
 
@@ -60,6 +61,10 @@ struct ARPIEL_API FAPPlayerSaveData
 	UPROPERTY() TArray<FAPQuestProgress> ActiveQuests;
 	UPROPERTY() TArray<FName> CompletedQuests;
 	UPROPERTY() TArray<FString> Friends;
+
+	/** Daily dungeon entries ("2026-11-26" style day key + entries used per dungeon that day). */
+	UPROPERTY() FString DailyDayKey;
+	UPROPERTY() TArray<FAPDailyEntryCount> DailyEntries;
 
 	/** Last world and location, restored when the player logs back into the same map. */
 	UPROPERTY() FString LastMapName;

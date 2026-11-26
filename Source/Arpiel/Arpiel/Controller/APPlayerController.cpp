@@ -9,6 +9,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "DrawDebugHelpers.h"
 #include "TimerManager.h"
 #include "Arpiel/Core/APGameState.h"
@@ -33,6 +34,11 @@
 #include "Arpiel/MMO/APLootDrop.h"
 #include "Arpiel/MMO/APQuestComponent.h"
 #include "Arpiel/MMO/APShopNPC.h"
+#include "Arpiel/MMO/APDungeonNPC.h"
+#include "Arpiel/MMO/APInstanceSubsystem.h"
+#include "Arpiel/MMO/APPartyFinderComponent.h"
+#include "Engine/LevelStreamingDynamic.h"
+#include "Arpiel/MMO/UI/APDungeonWidgets.h"
 #include "Arpiel/MMO/APZonePortal.h"
 #include "Arpiel/MMO/APMMOLibrary.h"
 #include "Arpiel/MMO/UI/APChatWidget.h"
@@ -47,6 +53,7 @@ AAPPlayerController::AAPPlayerController()
 	ChatComponent = CreateDefaultSubobject<UAPChatComponent>(TEXT("Chat"));
 	SocialComponent = CreateDefaultSubobject<UAPSocialComponent>(TEXT("Social"));
 	TradeComponent = CreateDefaultSubobject<UAPTradeComponent>(TEXT("Trade"));
+	PartyFinderComponent = CreateDefaultSubobject<UAPPartyFinderComponent>(TEXT("PartyFinder"));
 }
 
 void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& Source)
@@ -100,6 +107,10 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	DefaultShopWidgetClass = Source.DefaultShopWidgetClass;
 	InvitePopupWidgetClass = Source.InvitePopupWidgetClass;
 	PopupZOrder = Source.PopupZOrder;
+	DungeonEntryWidgetClass = Source.DungeonEntryWidgetClass;
+	DungeonReadyCheckWidgetClass = Source.DungeonReadyCheckWidgetClass;
+	PartyFinderWidgetClass = Source.PartyFinderWidgetClass;
+	PartyFinderAction = Source.PartyFinderAction;
 }
 
 void AAPPlayerController::BeginPlay()
@@ -126,12 +137,40 @@ void AAPPlayerController::BeginPlayingState()
 {
 	Super::BeginPlayingState();
 
+	BindPlayerStateEvents();
 	RefreshGameScreen();
+}
+
+void AAPPlayerController::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+	BindPlayerStateEvents();
+}
+
+void AAPPlayerController::BindPlayerStateEvents()
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	if (!IsLocalController() || !APState || BoundPlayerState.Get() == APState) return;
+	if (AAPPlayerState* Previous = BoundPlayerState.Get()) Previous->OnInstanceChanged.Remove(InstanceChangedHandle);
+	BoundPlayerState = APState;
+	InstanceChangedHandle = APState->OnInstanceChanged.AddUObject(this, &ThisClass::HandleInstanceChanged);
+	HandleInstanceChanged();
+}
+
+void AAPPlayerController::HandleInstanceChanged()
+{
+	if (!IsLocalController()) return;
+	// Town <-> dungeon: show only the level we are in, and swap the town / dungeon game screen.
+	if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->RefreshLocalIsolation();
+	RefreshGameScreen();
+	const AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	if (APState && !APState->IsInDungeonInstance() && IsValid(DungeonResultWidget)) DungeonResultWidget->RemoveFromParent();
 }
 
 void AAPPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	const TArray<UUserWidget*> OwnedWidgets = { ChatWidget.Get(), RespawnWidget.Get(), TradeWidget.Get(), ShopWidget.Get(), InvitePopupWidget.Get() };
+	const TArray<UUserWidget*> OwnedWidgets = { ChatWidget.Get(), RespawnWidget.Get(), TradeWidget.Get(), ShopWidget.Get(), InvitePopupWidget.Get(), ActivePortalPopup.Get(), DungeonEntryWidget.Get(), DungeonReadyCheckWidget.Get() };
+	if (AAPPlayerState* Previous = BoundPlayerState.Get()) Previous->OnInstanceChanged.Remove(InstanceChangedHandle);
 	for (UUserWidget* Widget : OwnedWidgets)
 	{
 		if (IsValid(Widget)) Widget->RemoveFromParent();
@@ -141,7 +180,9 @@ void AAPPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AAPPlayerController::RefreshGameScreen()
 {
-	if (IsLocalController() && ChatWidgetClass && !IsValid(ChatWidget))
+	if (!IsLocalController()) return;
+
+	if (ChatWidgetClass && !IsValid(ChatWidget))
 	{
 		ChatWidget = CreateWidget<UAPChatWidget>(this, ChatWidgetClass);
 		if (IsValid(ChatWidget)) ChatWidget->AddToViewport(ChatZOrder);
@@ -201,6 +242,7 @@ void AAPPlayerController::ToggleSkillWindow()
 
 void AAPPlayerController::OpenCharacterWindow()
 {
+	if (!IsLocalController()) return;
 	if (IsValid(CharacterWidget) && CharacterWidget->IsInViewport())
 	{
 		return;
@@ -235,6 +277,7 @@ void AAPPlayerController::SetupInputComponent()
 		EnhancedInputComponent->BindAction(ClickMoveAction, ETriggerEvent::Triggered, this, &ThisClass::MoveToCursor);
 	}
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &ThisClass::InteractWithTreasureChest);
+	InputComponent->BindKey(EKeys::Z, IE_Pressed, this, &ThisClass::InteractNearest).bConsumeInput = false;
 	// Skill aiming: left click casts, right click / Esc cancels. These legacy key bindings must not consume
 	// the key, otherwise the Enhanced Input actions on the same mouse buttons (move / attack) would stop working.
 	InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &ThisClass::HandleRightMouseReleased).bConsumeInput = false;
@@ -262,6 +305,7 @@ void AAPPlayerController::SetupInputComponent()
 	if (GuildWindowAction) EnhancedInputComponent->BindAction(GuildWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleGuildWindowInput);
 	if (FriendsWindowAction) EnhancedInputComponent->BindAction(FriendsWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleFriendsWindowInput);
 	if (QuestLogAction) EnhancedInputComponent->BindAction(QuestLogAction, ETriggerEvent::Started, this, &ThisClass::ToggleQuestLogInput);
+	if (PartyFinderAction) EnhancedInputComponent->BindAction(PartyFinderAction, ETriggerEvent::Started, this, &ThisClass::TogglePartyFinderInput);
 }
 
 void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
@@ -274,6 +318,12 @@ void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
 
 void AAPPlayerController::MoveToCursor(const FInputActionValue& Value)
 {
+	if (IsValid(ActivePortalPopup) && ActivePortalPopup->IsInViewport()) return;
+	FHitResult PortalHit;
+	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, PortalHit))
+	{
+		if (const AAPZonePortal* Portal = Cast<AAPZonePortal>(PortalHit.GetActor()); Portal && Portal->PopupWidgetClass && Portal->CanInteract(GetPawn())) return;
+	}
 	if (IsMouseReservedForSkill())
 	{
 		return;
@@ -305,16 +355,100 @@ void AAPPlayerController::InteractWithTreasureChest()
 		return;
 	}
 
-	FHitResult ChestHit;
-	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit))
+	FHitResult InteractionHit;
+	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, InteractionHit))
 	{
-		AActor* HitActor = ChestHit.GetActor();
-		if (Cast<AAPTreasureChest>(HitActor) || Cast<AAPLootDrop>(HitActor) || Cast<AAPZonePortal>(HitActor))
+		Interact(InteractionHit.GetActor());
+	}
+}
+
+void AAPPlayerController::Interact(AActor* Target)
+{
+	APawn* PlayerPawn = GetPawn();
+	if (!IsLocalController() || !IsValid(Target) || !PlayerPawn || Target == PlayerPawn || IsAimingSkill()) return;
+	if (const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(PlayerPawn); PlayerCharacter && !PlayerCharacter->CanMove()) return;
+
+	if (APNPCBase* NPC = Cast<APNPCBase>(Target))
+	{
+		if (!NPC->Interact(PlayerPawn)) return;
+		if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
 		{
-			// Rewards are granted by the server (per-player chest state, shared loot bags).
-			ServerInteractWorldObject(HitActor);
+			if (UAPQuestComponent* Quests = APState->GetQuests()) Quests->NotifyTalkedTo(NPC);
+		}
+		if (AAPShopNPC* Shop = Cast<AAPShopNPC>(NPC)) OpenShop(Shop);
+		if (AAPDungeonNPC* DungeonNpc = Cast<AAPDungeonNPC>(NPC)) OpenDungeonEntry(DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
+		return;
+	}
+	if (AAPZonePortal* Portal = Cast<AAPZonePortal>(Target))
+	{
+		if (!Portal->CanInteract(PlayerPawn)) return;
+		if (!Portal->DungeonId.IsNone()) OpenDungeonEntry(Portal->DungeonId, Portal, Portal->DungeonEntryWidgetClass);
+		else if (Portal->PopupWidgetClass) OpenPortalPopup(Portal);
+		else ServerInteractWorldObject(Portal);
+		return;
+	}
+	if (const AAPTreasureChest* Chest = Cast<AAPTreasureChest>(Target))
+	{
+		if (Chest->CanInteract(PlayerPawn)) ServerInteractWorldObject(Target);
+		return;
+	}
+	if (Cast<AAPLootDrop>(Target)) ServerInteractWorldObject(Target);
+}
+
+void AAPPlayerController::InteractNearest()
+{
+	if (!IsLocalController() || !GetWorld() || !GetPawn()) return;
+	AActor* Nearest = nullptr;
+	float NearestDistanceSquared = TNumericLimits<float>::Max();
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		AActor* Candidate = *It;
+		const APNPCBase* NPC = Cast<APNPCBase>(Candidate);
+		const AAPZonePortal* Portal = Cast<AAPZonePortal>(Candidate);
+		const AAPTreasureChest* Chest = Cast<AAPTreasureChest>(Candidate);
+		const bool bAvailable = (NPC && NPC->CanInteract(GetPawn()))
+			|| (Portal && Portal->CanInteract(GetPawn()))
+			|| (Chest && Chest->CanInteract(GetPawn()));
+		if (!bAvailable) continue;
+		const float DistanceSquared = FVector::DistSquared2D(Candidate->GetActorLocation(), GetPawn()->GetActorLocation());
+		if (DistanceSquared < NearestDistanceSquared)
+		{
+			Nearest = Candidate;
+			NearestDistanceSquared = DistanceSquared;
 		}
 	}
+	if (Nearest) Interact(Nearest);
+}
+
+void AAPPlayerController::OpenPortalPopup(AAPZonePortal* Portal)
+{
+	if (!IsLocalController() || !IsValid(Portal) || !Portal->PopupWidgetClass || !Portal->CanInteract(GetPawn())) return;
+	if (ActivePortal == Portal && IsValid(ActivePortalPopup) && ActivePortalPopup->IsInViewport()) return;
+	ClosePortalPopup();
+	ActivePortalPopup = CreateWidget<UUserWidget>(this, Portal->PopupWidgetClass);
+	if (!IsValid(ActivePortalPopup)) return;
+	ActivePortal = Portal;
+	ActivePortalPopup->AddToViewport(PopupZOrder);
+}
+
+void AAPPlayerController::ConfirmPortalTravel()
+{
+	if (!IsLocalController() || !IsValid(ActivePortal) || !IsValid(ActivePortalPopup) || !ActivePortalPopup->IsInViewport()) return;
+	if (!ActivePortal->CanInteract(GetPawn())) return;
+	ServerConfirmPortalTravel(ActivePortal);
+}
+
+void AAPPlayerController::ClosePortalPopup()
+{
+	if (IsValid(ActivePortalPopup)) ActivePortalPopup->RemoveFromParent();
+	ActivePortalPopup = nullptr;
+	ActivePortal = nullptr;
+}
+
+void AAPPlayerController::ServerConfirmPortalTravel_Implementation(AAPZonePortal* Portal)
+{
+	if (!IsValid(Portal) || !Portal->CanInteract(GetPawn())) return;
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>()) Portal->UsePortal(APState);
 }
 
 void AAPPlayerController::ServerInteractWorldObject_Implementation(AActor* Target)
@@ -345,7 +479,7 @@ void AAPPlayerController::InteractWorldObjectAuthoritative(AActor* Target)
 	}
 	if (AAPZonePortal* Portal = Cast<AAPZonePortal>(Target))
 	{
-		if (FVector::Dist2D(Portal->GetActorLocation(), GetPawn()->GetActorLocation()) <= 400.0f) Portal->UsePortal(APState);
+		if (!Portal->PopupWidgetClass && Portal->CanInteract(GetPawn())) Portal->UsePortal(APState);
 	}
 }
 
@@ -539,7 +673,7 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 	APawn* PlayerPawn = GetPawn();
 	FHitResult ChestHit;
 	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit)
-		&& (Cast<AAPTreasureChest>(ChestHit.GetActor()) || Cast<AAPLootDrop>(ChestHit.GetActor())))
+		&& (Cast<AAPTreasureChest>(ChestHit.GetActor()) || Cast<AAPLootDrop>(ChestHit.GetActor()) || Cast<AAPZonePortal>(ChestHit.GetActor())))
 	{
 		// Right-click opens the chest through InteractWithTreasureChest; do not
 		// also fire a basic attack if the same mouse button is mapped to one.
@@ -557,19 +691,7 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 		Target = nullptr;
 	}
 
-	if (APNPCBase* NPC = Cast<APNPCBase>(Target))
-	{
-		// Conversations are local UI; the server only records "talk" quest objectives.
-		if (NPC->Interact(PlayerPawn))
-		{
-			if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
-			{
-				if (UAPQuestComponent* Quests = APState->GetQuests()) Quests->NotifyTalkedTo(NPC);
-			}
-			if (AAPShopNPC* Shop = Cast<AAPShopNPC>(NPC)) OpenShop(Shop);
-		}
-		return;
-	}
+	if (Cast<APNPCBase>(Target)) { Interact(Target); return; }
 
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(PlayerPawn);
 	if (!PlayerPawn || !PlayerCharacter || !PlayerCharacter->CanAttack())
@@ -642,7 +764,9 @@ UAPDungeonResultWidget* AAPPlayerController::OpenDungeonResult()
 TSubclassOf<UAPUserWidget> AAPPlayerController::GetGameScreenClass() const
 {
 	const AAPGameState* APGameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
-	return APGameState && APGameState->IsInDungeon() ? DungeonHUDClass : TownHUDClass;
+	const AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	const bool bInDungeon = (APGameState && APGameState->IsInDungeon()) || (APState && APState->IsInDungeonInstance());
+	return bInDungeon ? DungeonHUDClass : TownHUDClass;
 }
 
 bool AAPPlayerController::GetCursorAimLocation(FVector& OutLocation) const
@@ -984,6 +1108,8 @@ void AAPPlayerController::TogglePartyWindow() { ToggleMMOWindow(PartyWidgetClass
 void AAPPlayerController::ToggleGuildWindow() { ToggleMMOWindow(GuildWidgetClass); }
 void AAPPlayerController::ToggleFriendsWindow() { ToggleMMOWindow(FriendsWidgetClass); }
 void AAPPlayerController::ToggleQuestLog() { ToggleMMOWindow(QuestLogWidgetClass); }
+void AAPPlayerController::TogglePartyFinder() { ToggleMMOWindow(PartyFinderWidgetClass); }
+void AAPPlayerController::TogglePartyFinderInput(const FInputActionValue&) { TogglePartyFinder(); }
 void AAPPlayerController::FocusChatInput(const FInputActionValue&) { FocusChat(); }
 void AAPPlayerController::TogglePartyWindowInput(const FInputActionValue&) { TogglePartyWindow(); }
 void AAPPlayerController::ToggleGuildWindowInput(const FInputActionValue&) { ToggleGuildWindow(); }
@@ -1007,6 +1133,144 @@ void AAPPlayerController::OpenShop(AAPShopNPC* Shop)
 		ShopWidget->SetShop(Shop);
 		ShopWidget->AddToViewport(MMOWindowZOrder);
 	}
+}
+
+void AAPPlayerController::OpenDungeonEntry(FName DungeonId, AActor* Source, TSubclassOf<UAPDungeonEntryWidget> WidgetClass)
+{
+	if (!IsLocalController() || DungeonId.IsNone()) return;
+	if (!WidgetClass) WidgetClass = DungeonEntryWidgetClass;
+	if (!WidgetClass)
+	{
+		UAPChatComponent::SendSystemMessage(this, TEXT("[던전] 입장 창(DungeonEntryWidgetClass)이 지정되지 않았습니다."));
+		if (APNPCBase* Npc = Cast<APNPCBase>(Source)) Npc->EndInteraction(GetPawn());
+		return;
+	}
+	if (IsValid(DungeonEntryWidget)) DungeonEntryWidget->RemoveFromParent();
+	DungeonEntryWidget = CreateWidget<UAPDungeonEntryWidget>(this, WidgetClass);
+	if (IsValid(DungeonEntryWidget))
+	{
+		DungeonEntryWidget->SetDungeon(DungeonId, Source);
+		DungeonEntryWidget->AddToViewport(MMOWindowZOrder);
+	}
+}
+
+void AAPPlayerController::ServerRequestDungeon_Implementation(FName DungeonId, int32 Difficulty, AActor* Source)
+{
+	FString Error;
+	UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this);
+	if (Instances && !Instances->RequestDungeon(GetPlayerState<AAPPlayerState>(), DungeonId, Difficulty, Source, Error) && !Error.IsEmpty()) UAPMMOLibrary::Notify(this, Error);
+}
+
+void AAPPlayerController::ServerRespondDungeonReadyCheck_Implementation(int32 CheckId, bool bAccept)
+{
+	if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->RespondToReadyCheck(GetPlayerState<AAPPlayerState>(), CheckId, bAccept);
+}
+
+void AAPPlayerController::ClientDungeonReadyCheck_Implementation(int32 CheckId, FName DungeonId, int32 Difficulty, const FString& LeaderName, float Seconds)
+{
+	if (!DungeonReadyCheckWidgetClass)
+	{
+		// No popup assigned yet: accept so parties still work while testing.
+		UAPChatComponent::SendSystemMessage(this, FString::Printf(TEXT("[던전] %s 님의 입장 신청을 자동 수락했습니다. (DungeonReadyCheckWidgetClass 미지정)"), *LeaderName));
+		ServerRespondDungeonReadyCheck(CheckId, true);
+		return;
+	}
+	if (IsValid(DungeonReadyCheckWidget)) DungeonReadyCheckWidget->RemoveFromParent();
+	DungeonReadyCheckWidget = CreateWidget<UAPDungeonReadyCheckWidget>(this, DungeonReadyCheckWidgetClass);
+	if (IsValid(DungeonReadyCheckWidget))
+	{
+		DungeonReadyCheckWidget->ShowCheck(CheckId, DungeonId, Difficulty, LeaderName, Seconds);
+		DungeonReadyCheckWidget->AddToViewport(PopupZOrder);
+	}
+}
+
+void AAPPlayerController::ClientDungeonReadyCheckEnded_Implementation(int32 CheckId)
+{
+	if (IsValid(DungeonReadyCheckWidget) && DungeonReadyCheckWidget->GetCheckId() == CheckId) DungeonReadyCheckWidget->RemoveFromParent();
+}
+
+void AAPPlayerController::ClientShowInstanceResult_Implementation(const FAPDungeonResult& Result)
+{
+	if (!DungeonResultWidgetClass) return;
+	FAPDungeonResult LocalResult = Result;
+	APItemSlots::ResolveRefs(LocalResult.RewardItems, this);
+	if (!IsValid(DungeonResultWidget)) DungeonResultWidget = CreateWidget<UAPDungeonResultWidget>(this, DungeonResultWidgetClass);
+	if (IsValid(DungeonResultWidget))
+	{
+		DungeonResultWidget->SetResult(LocalResult);
+		if (!DungeonResultWidget->IsInViewport()) DungeonResultWidget->AddToViewport(DungeonResultZOrder);
+	}
+}
+
+void AAPPlayerController::ServerLeaveInstance_Implementation()
+{
+	if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->LeaveInstance(GetPlayerState<AAPPlayerState>());
+}
+
+void AAPPlayerController::ServerInstanceReady_Implementation(FName PackageName)
+{
+	if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->HandleClientReady(GetPlayerState<AAPPlayerState>(), PackageName);
+}
+
+void AAPPlayerController::ClientLoadInstance_Implementation(const TSoftObjectPtr<UWorld>& Map, FName PackageName, const FTransform& Transform)
+{
+	if (ClientInstanceLevels.Contains(PackageName)) return;
+	ULevelStreamingDynamic* Streaming = UAPInstanceSubsystem::LoadInstanceLevel(GetWorld(), Map, PackageName, Transform);
+	if (!Streaming)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[Dungeon] Could not load %s on the client."), *Map.ToString());
+		return;
+	}
+	ClientInstanceLevels.Add(PackageName, Streaming);
+	ReportedInstanceLevels.Remove(PackageName);
+	GetWorldTimerManager().SetTimer(InstanceLevelPollHandle, this, &ThisClass::PollInstanceLevels, 0.2f, true);
+}
+
+void AAPPlayerController::PollInstanceLevels()
+{
+	bool bWaiting = false;
+	for (const TPair<FName, TObjectPtr<ULevelStreamingDynamic>>& Pair : ClientInstanceLevels)
+	{
+		if (ReportedInstanceLevels.Contains(Pair.Key)) continue;
+		if (IsValid(Pair.Value) && Pair.Value->IsLevelVisible())
+		{
+			ReportedInstanceLevels.Add(Pair.Key);
+			ServerInstanceReady(Pair.Key);
+		}
+		else
+		{
+			bWaiting = true;
+		}
+	}
+	if (!bWaiting) GetWorldTimerManager().ClearTimer(InstanceLevelPollHandle);
+}
+
+void AAPPlayerController::ClientUnloadInstance_Implementation(FName PackageName)
+{
+	TObjectPtr<ULevelStreamingDynamic> Streaming;
+	if (!ClientInstanceLevels.RemoveAndCopyValue(PackageName, Streaming)) return;
+	ReportedInstanceLevels.Remove(PackageName);
+	// Give the return teleport a moment to arrive so the pawn never stands on a vanishing floor.
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [WeakStreaming = TWeakObjectPtr<ULevelStreamingDynamic>(Streaming.Get())]()
+	{
+		UAPInstanceSubsystem::UnloadInstanceLevel(WeakStreaming.Get());
+	}), 1.0f, false);
+}
+
+void AAPPlayerController::TeleportPawnAuthoritative(const FVector& Location, const FRotator& Rotation)
+{
+	APawn* ControlledPawn = GetPawn();
+	if (!HasAuthority() || !ControlledPawn) return;
+	StopMovement();
+	ControlledPawn->TeleportTo(Location, FRotator(0.0f, Rotation.Yaw, 0.0f), false, true);
+	if (!IsLocalController()) ClientTeleportPawn(Location, Rotation);
+}
+
+void AAPPlayerController::ClientTeleportPawn_Implementation(FVector Location, FRotator Rotation)
+{
+	StopMovement();
+	if (APawn* ControlledPawn = GetPawn()) ControlledPawn->TeleportTo(Location, FRotator(0.0f, Rotation.Yaw, 0.0f), false, true);
 }
 
 void AAPPlayerController::ServerBuyFromShop_Implementation(AAPShopNPC* Shop, int32 EntryIndex, int32 Count)

@@ -17,6 +17,7 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/SecureHash.h"
 
 namespace APPlayerName
 {
@@ -167,6 +168,7 @@ void UAPGameInstance::CapturePlayerState(const AAPPlayerState* PlayerState)
 	if (const UAPSkillQuickslotComponent* SkillQuickslots = PlayerState->GetSkillQuickslots())
 		SkillQuickslots->GetAssignedSkills(PlayerSnapshot.SkillQuickslotSkills, PlayerSnapshot.UltimateSkill);
 	PlayerSnapshot.UltimateGauge = PlayerState->GetUltimateGauge();
+	PlayerState->GetDailyEntries(PlayerSnapshot.DailyDayKey, PlayerSnapshot.DailyEntries);
 
 	bRestorePending = true;
 }
@@ -209,6 +211,7 @@ void UAPGameInstance::RestorePlayerStateIfPending(AAPPlayerState* PlayerState)
 	if (UAPSkillQuickslotComponent* SkillQuickslots = PlayerState->GetSkillQuickslots())
 		SkillQuickslots->RestoreAssignedSkills(PlayerSnapshot.SkillQuickslotSkills, PlayerSnapshot.UltimateSkill);
 	PlayerState->AddUltimateGauge(PlayerSnapshot.UltimateGauge);
+	PlayerState->SetDailyEntries(PlayerSnapshot.DailyDayKey, PlayerSnapshot.DailyEntries);
 
 	bRestorePending = false;
 }
@@ -267,6 +270,17 @@ FString UAPGameInstance::GetAccountId() const
 void UAPGameInstance::SetAccountId(const FString& InAccountId)
 {
 	AccountId = InAccountId.TrimStartAndEnd().Left(64);
+	SelectedCharacterSlot = INDEX_NONE;
+}
+
+FString UAPGameInstance::GetActiveCharacterAccountId() const
+{
+	const FString BaseId = GetAccountId();
+	if (SelectedCharacterSlot == INDEX_NONE) return BaseId;
+	const FString SlotBaseId = BaseId.Len() <= 60
+		? BaseId
+		: BaseId.Left(50) + TEXT("_") + FMD5::HashAnsiString(*BaseId).Left(8);
+	return FString::Printf(TEXT("%s_C%d"), *SlotBaseId, SelectedCharacterSlot);
 }
 
 UDataTable* UAPGameInstance::GetCharacterTable() const
@@ -277,7 +291,7 @@ UDataTable* UAPGameInstance::GetCharacterTable() const
 FString UAPGameInstance::BuildLoginOptions() const
 {
 	return FString::Printf(TEXT("?Account=%s?Family=%s?Given=%s?Char=%s"),
-		*UAPMMOLibrary::EncodeOption(GetAccountId()),
+		*UAPMMOLibrary::EncodeOption(GetActiveCharacterAccountId()),
 		*UAPMMOLibrary::EncodeOption(PlayerFamilyName),
 		*UAPMMOLibrary::EncodeOption(PlayerGivenName),
 		*SelectedPlayerCharacterData.RowName.ToString());

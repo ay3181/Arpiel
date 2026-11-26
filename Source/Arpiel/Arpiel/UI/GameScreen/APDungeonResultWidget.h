@@ -21,7 +21,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dungeon|Result")
 	FAPDungeonResult GetResult() const { return Result; }
 
-	/** Also callable from a custom WBP button. TownLevelName is set in the WBP class defaults. */
+	/**
+	 * Also callable from a custom WBP button. In an instanced dungeon it leaves the dungeon (back to where you entered);
+	 * on old map-based dungeons it travels to TownLevelName (set in the WBP class defaults).
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Dungeon|Result")
 	bool ReturnToTown();
 
@@ -45,6 +48,11 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> GoldEarnedText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> ExperienceEarnedText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> GradeText;
+	/** Instanced dungeons: name / difficulty / "CLEAR" or "FAILED" / clear reward line. Reward items: Result.RewardItems. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> DungeonNameText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> DifficultyText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> OutcomeText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> ClearRewardText;
 	/** Optional button named TownButton. Its click calls ReturnToTown automatically. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> TownButton;
 

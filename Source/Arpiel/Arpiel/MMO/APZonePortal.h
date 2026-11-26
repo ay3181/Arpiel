@@ -8,6 +8,7 @@
 
 class UBoxComponent;
 class AAPPlayerState;
+class UUserWidget;
 
 UCLASS(Blueprintable)
 class ARPIEL_API AAPZonePortal : public AActor
@@ -16,6 +17,17 @@ class ARPIEL_API AAPZonePortal : public AActor
 
 public:
 	AAPZonePortal();
+
+	/**
+	 * Dungeon entrance: a row name of the dungeon table. When set, using the portal opens the dungeon entry
+	 * window (difficulty / party check) and TargetMap is ignored.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal|Dungeon")
+	FName DungeonId;
+
+	/** Optional entry window for this portal (child of UAPDungeonEntryWidget). Empty = controller default. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal|Dungeon")
+	TSubclassOf<class UAPDungeonEntryWidget> DungeonEntryWidgetClass;
 
 	/** Destination map. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal")
@@ -35,9 +47,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal", meta = (ClampMin = "1"))
 	int32 RequiredLevel = 1;
 
-	/** Travel automatically when a player walks in (false = interact only). */
+	/** Optional legacy overlap travel. Interact is the default for new portals. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal")
-	bool bTravelOnOverlap = true;
+	bool bTravelOnOverlap = false;
+
+	/** Assign a Widget Blueprint for an interaction popup. When set, overlap never travels. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal|Interaction")
+	TSubclassOf<UUserWidget> PopupWidgetClass;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Portal|Interaction", meta = (ClampMin = "0.0"))
+	float InteractionRange = 400.0f;
+
+	UFUNCTION(BlueprintPure, Category = "Portal|Interaction")
+	bool CanInteract(const APawn* Player) const;
 
 	/** Server: validates and travels. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Portal")

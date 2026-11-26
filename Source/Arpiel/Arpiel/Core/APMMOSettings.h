@@ -100,17 +100,27 @@ public:
 	float TradeRange = 1000.0f;
 
 	// ---------------------------------------------------------------- Loot
-	/** Only the killer's party may pick a drop up during this time (then anyone). */
-	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0"))
-	float LootOwnershipSeconds = 30.0f;
-
+	/** Personal drops disappear after this many seconds. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1.0"))
-	float LootLifetimeSeconds = 90.0f;
+	float LootLifetimeSeconds = 120.0f;
 
+	/** Walking within this 2D distance of your own drop puts it into the bag. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "10.0"))
+	float LootAutoPickupRadius = 110.0f;
+
+	/** Drops land at random spots within this radius of the defeated enemy. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0"))
+	float LootScatterRadius = 160.0f;
+
+	/** Players who damaged the enemy (or are in the killer's party) within this distance get their own drop roll. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0"))
+	float LootEligibleRadius = 3000.0f;
+
+	/** Right-click pickup range (walk-over pickup uses LootAutoPickupRadius). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0"))
 	float LootPickupRange = 300.0f;
 
-	/** Used by enemies whose LootDropClass is empty. Should be a Blueprint child of AAPLootDrop with a mesh/VFX. */
+	/** Used by enemies whose LootDropClass is empty. Blueprint child of AAPLootDrop with a mesh / VFX (one item per drop). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Loot")
 	TSoftClassPtr<AAPLootDrop> DefaultLootDropClass;
 
@@ -125,6 +135,41 @@ public:
 	/** Max distance to a quest NPC for accept / turn-in / talk objectives. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "0.0"))
 	float QuestNpcRange = 400.0f;
+
+	// ---------------------------------------------------------------- Dungeons / training (instances)
+	/** Every dungeon and the training ground (row struct FAPDungeonRow, row name = dungeon id). */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon", meta = (RequiredAssetDataTags = "RowStructure=/Script/Arpiel.APDungeonRow"))
+	TSoftObjectPtr<UDataTable> DungeonTable;
+
+	/** Hour (server local time, 0-23) when daily entry counters reset. 0 = midnight. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon", meta = (ClampMin = "0", ClampMax = "23"))
+	int32 DailyResetHour = 0;
+
+	/** Party entry: seconds the members have to accept the ready check. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon", meta = (ClampMin = "5.0"))
+	float DungeonReadyCheckSeconds = 20.0f;
+
+	/**
+	 * Each party's dungeon copy is loaded into the server world on a grid starting at this point
+	 * (columns along X, rows along Y). Pick an empty area far away from the town.
+	 */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon|Instances")
+	FVector InstanceOrigin = FVector(300000.0, 300000.0, 0.0);
+
+	/** Distance between copies. Must be larger than your biggest dungeon. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon|Instances", meta = (ClampMin = "10000.0"))
+	float InstanceSpacing = 200000.0f;
+
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon|Instances", meta = (ClampMin = "1"))
+	int32 InstanceGridColumns = 4;
+
+	/** Optional safety cap on copies loaded at once (server memory). 0 = no limit. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon|Instances", meta = (ClampMin = "0"))
+	int32 MaxInstances = 0;
+
+	/** Members whose client has not loaded the dungeon after this many seconds are left out (entry refunded). */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon|Instances", meta = (ClampMin = "3.0"))
+	float InstanceLoadTimeout = 30.0f;
 
 	// ---------------------------------------------------------------- Shop
 	/** Buy price = item SellPrice x this when a shop entry has no explicit price. */

@@ -47,6 +47,27 @@ public:
 	/** Fired on every machine when this character dies / is revived (replicated). */
 	UFUNCTION(BlueprintImplementableEvent, Category = "State") void OnCharacterDied();
 	UFUNCTION(BlueprintImplementableEvent, Category = "State") void OnCharacterRevived();
+
+	// ---------------------------------------------------------------- Emotes ("/인사" in chat)
+	/**
+	 * Plays an emote registered in EmoteMontages (key = chat command without "/", e.g. "인사").
+	 * Callable from the owning client (forwarded to the server) or the server; every player sees it.
+	 * Returns false when the emote is unknown or the character is busy (dead, attacking, casting, stunned).
+	 */
+	/**
+	 * True on a dungeon map or inside an instanced dungeon copy (per player).
+	 * Animation Blueprints should read this instead of APGameState.bIsInDungeon.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dungeon") bool IsInDungeon() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Emote") bool PlayEmote(FName EmoteName);
+	UFUNCTION(BlueprintCallable, Category = "Emote") void StopEmote();
+	UFUNCTION(BlueprintPure, Category = "Emote") bool HasEmote(FName EmoteName) const;
+	/** Registered emote names (for an emote menu / "/감정표현" list). */
+	UFUNCTION(BlueprintPure, Category = "Emote") TArray<FName> GetEmoteNames() const;
+	UFUNCTION(BlueprintPure, Category = "Emote") bool IsPlayingEmote() const;
+	/** Blueprint hook on every machine (speech bubble, sound...). */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Emote") void OnEmotePlayed(FName EmoteName);
 	/** Server: clears the dead state on this pawn after AAPPlayerState::Revive (in-place resurrection). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "State") void ReviveInPlace();
 	/** Spawns this character's configured basic-attack projectile toward the captured mouse aim point. */
@@ -101,6 +122,17 @@ protected:
 	/** Name / guild / level / HP above other players. Assign a UAPPlayerNameplateWidget WBP in the character Blueprint. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
 	TObjectPtr<UAPPlayerNameplateComponent> PlayerNameplateComponent;
+
+	/**
+	 * Chat emotes of this character Blueprint. Key = the word typed after "/" (Korean is fine: 인사, 춤, 박수...).
+	 * Add several keys pointing to the same montage for aliases ("인사", "hi"). Use a full-body montage slot.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Emote")
+	TMap<FName, TObjectPtr<UAnimMontage>> EmoteMontages;
+
+	/** Emotes stop as soon as the character starts moving faster than this (cm/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Emote", meta = (ClampMin = "0.0"))
+	float EmoteCancelSpeed = 10.0f;
 
 	/** Server-side tolerance for the basic-attack rate (latency jitter). 0.8 = allow 20% faster than BasicAttackCooldown. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Network", meta = (ClampMin = "0.1", ClampMax = "1.0"))
@@ -320,6 +352,14 @@ private:
 	void HandleDeath();
 	FDelegateHandle ProfileChangedHandle;
 	TWeakObjectPtr<class USkeletalMesh> AppliedSkeletalMesh;
+
+	UFUNCTION(Server, Reliable) void ServerPlayEmote(FName EmoteName);
+	UFUNCTION(NetMulticast, Reliable) void MulticastPlayEmote(FName EmoteName);
+	UFUNCTION(NetMulticast, Reliable) void MulticastStopEmote();
+	bool CanPlayEmote(FName EmoteName) const;
+	void StopEmoteLocal();
+	UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveEmoteMontage;
+	float EmoteStartTime = 0.0f;
 
 	void UpdateCamera(float DeltaTime);
 	void UpdateActionStates();

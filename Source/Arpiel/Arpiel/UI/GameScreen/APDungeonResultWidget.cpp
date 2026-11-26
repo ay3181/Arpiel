@@ -1,6 +1,7 @@
 #include "Arpiel/UI/GameScreen/APDungeonResultWidget.h"
 
 #include "Arpiel/Core/APGameInstance.h"
+#include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Controller/APPlayerController.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
@@ -22,6 +23,7 @@ void UAPDungeonResultWidget::NativeConstruct()
 void UAPDungeonResultWidget::SetResult(const FAPDungeonResult& InResult)
 {
 	Result = InResult;
+	bReturningToTown = false;
 	if (IsConstructed()) RefreshResult();
 }
 
@@ -32,9 +34,23 @@ void UAPDungeonResultWidget::HandleTownButtonClicked()
 
 bool UAPDungeonResultWidget::ReturnToTown()
 {
-	if (bReturningToTown || !Result.bFinished || TownLevelName.IsNone()) return false;
+	if (bReturningToTown || !Result.bFinished) return false;
 	APlayerController* Player = GetOwningPlayer();
 	if (!IsValid(Player) || !Player->IsLocalController()) return false;
+	// Instanced dungeon: just leave it (the server sends us back to where we entered).
+	const AAPPlayerState* APState = Player->GetPlayerState<AAPPlayerState>();
+	if (APState && APState->IsInDungeonInstance())
+	{
+		if (AAPPlayerController* APController = Cast<AAPPlayerController>(Player))
+		{
+			APController->ServerLeaveInstance();
+			bReturningToTown = true;
+			RemoveFromParent();
+			return true;
+		}
+		return false;
+	}
+	if (TownLevelName.IsNone()) return false;
 	// Online: the server moves the group (host / party leader, or when everyone agreed).
 	if (Player->GetNetMode() != NM_Standalone)
 	{
@@ -74,6 +90,15 @@ void UAPDungeonResultWidget::RefreshResult()
 	{
 		static const TCHAR* GradeNames[] = { TEXT("S"), TEXT("A"), TEXT("B"), TEXT("C"), TEXT("F") };
 		GradeText->SetText(FText::FromString(GradeNames[static_cast<uint8>(Result.Grade)]));
+	}
+	if (DungeonNameText) DungeonNameText->SetText(Result.DungeonName);
+	if (DifficultyText) DifficultyText->SetText(Result.DifficultyName);
+	if (OutcomeText) OutcomeText->SetText(FText::FromString(Result.bCleared ? TEXT("CLEAR") : TEXT("FAILED")));
+	if (ClearRewardText)
+	{
+		ClearRewardText->SetText(FText::FromString(Result.bCleared
+			? FString::Printf(TEXT("클리어 보상  EXP +%d  골드 +%d  아이템 %d개"), Result.ClearExperience, Result.ClearGold, Result.RewardItems.Num())
+			: FString()));
 	}
 	OnResultDisplayed(Result);
 }

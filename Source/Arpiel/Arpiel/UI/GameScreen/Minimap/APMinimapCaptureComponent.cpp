@@ -17,7 +17,8 @@ UAPMinimapCaptureComponent::UAPMinimapCaptureComponent()
 	ProjectionType = ECameraProjectionMode::Orthographic;
 	OrthoWidth = 4000.0f;
 	CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
-	bCaptureEveryFrame = true;
+	// The Blueprint render target is only a template. Never render into the shared asset.
+	bCaptureEveryFrame = false;
 	bCaptureOnMovement = false;
 	bAlwaysPersistRenderingState = true;
 
@@ -27,6 +28,8 @@ UAPMinimapCaptureComponent::UAPMinimapCaptureComponent()
 
 void UAPMinimapCaptureComponent::BeginPlay()
 {
+	// Blueprint defaults may still point at the shared asset and request per-frame capture.
+	bCaptureEveryFrame = false;
 	Super::BeginPlay();
 	InitializeForLocalPlayer();
 }
@@ -39,23 +42,33 @@ void UAPMinimapCaptureComponent::InitializeForLocalPlayer()
 		return;
 	}
 
+	APlayerController* PlayerController = Cast<APlayerController>(OwnerPawn->GetController());
+	if (!TextureTarget || !MinimapWidgetClass || !PlayerController || !PlayerController->IsLocalController())
+	{
+		return;
+	}
+
+	// Several PIE windows can share the same asset in one process. Give every local pawn
+	// its own render target so another window cannot overwrite this player's map.
+	UTextureRenderTarget2D* TemplateTarget = TextureTarget.Get();
+	UTextureRenderTarget2D* LocalTarget = NewObject<UTextureRenderTarget2D>(this, NAME_None, RF_Transient);
+	LocalTarget->ClearColor = TemplateTarget->ClearColor;
+	LocalTarget->AddressX = TemplateTarget->AddressX;
+	LocalTarget->AddressY = TemplateTarget->AddressY;
+	LocalTarget->InitCustomFormat(FMath::Max(1, TemplateTarget->SizeX), FMath::Max(1, TemplateTarget->SizeY),
+		TemplateTarget->GetFormat(), TemplateTarget->bForceLinearGamma);
+	TextureTarget = LocalTarget;
 	bCaptureEveryFrame = true;
 	SetComponentTickEnabled(true);
 	HideActorComponents(OwnerPawn);
 	UpdateCaptureRotation();
 
-	if (MinimapWidgetClass && TextureTarget)
+	MinimapWidget = CreateWidget<UAPMinimapWidget>(PlayerController, MinimapWidgetClass);
+	if (MinimapWidget)
 	{
-		if (APlayerController* PlayerController = Cast<APlayerController>(OwnerPawn->GetController()))
-		{
-			MinimapWidget = CreateWidget<UAPMinimapWidget>(PlayerController, MinimapWidgetClass);
-			if (MinimapWidget)
-			{
-				MinimapWidget->SetMapTexture(TextureTarget.Get());
-				MinimapWidget->AddToViewport(WidgetZOrder);
-				InitializePlacedActorMarkers();
-			}
-		}
+		MinimapWidget->SetMapTexture(TextureTarget.Get());
+		MinimapWidget->AddToViewport(WidgetZOrder);
+		InitializePlacedActorMarkers();
 	}
 }
 

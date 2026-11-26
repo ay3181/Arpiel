@@ -19,6 +19,7 @@ public class Arpiel : ModuleRules
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",
+			"MediaAssets",
 			"Slate",
 			"SlateCore",
 			"GameplayAbilities",

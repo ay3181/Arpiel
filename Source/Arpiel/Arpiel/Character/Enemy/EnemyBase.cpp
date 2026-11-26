@@ -15,6 +15,7 @@
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/Item/APItemDataAsset.h"
+#include "Arpiel/MMO/APInstanceSubsystem.h"
 #include "Arpiel/MMO/APLootDrop.h"
 #include "Arpiel/MMO/APMMOLibrary.h"
 #include "Arpiel/MMO/APPartySubsystem.h"
@@ -150,43 +151,66 @@ APawn* AEnemyBase::SelectTarget()
 	return Best;
 }
 
-void AEnemyBase::SpawnLoot(AAPPlayerState* LootOwner)
+TArray<AAPPlayerState*> AEnemyBase::GatherLootReceivers(AAPPlayerState* Killer) const
 {
-	UWorld* World = GetWorld();
-	if (!World || (LootTable.IsEmpty() && !(bDropGoldAsLoot && GoldReward > 0))) return;
-
-	TArray<FAPItemSlot> Items;
-	for (const FAPLootEntry& Entry : LootTable)
+	const UAPMMOSettings* Settings = GetDefault<UAPMMOSettings>();
+	const FVector Location = GetActorLocation();
+	const double MaxDistanceSquared = FMath::Square(static_cast<double>(Settings->LootEligibleRadius));
+	TArray<AAPPlayerState*> Receivers;
+	auto AddIfEligible = [&Receivers, &Location, MaxDistanceSquared](AAPPlayerState* Player)
 	{
-		if (FMath::FRand() > Entry.DropChance || !LootOwner) continue;
-		UAPItemDataAsset* Item = LootOwner->ResolveItemDataTableRow(Entry.ItemRow);
-		if (!Item) continue;
-		const int32 Count = FMath::RandRange(FMath::Max(1, Entry.MinCount), FMath::Max(Entry.MinCount, Entry.MaxCount));
-		if (Item->IsEquipment())
-		{
-			for (int32 Index = 0; Index < Count; ++Index) { FAPItemSlot& Slot = Items.AddDefaulted_GetRef(); Slot.Item = Item; Slot.Quantity = 1; }
-		}
-		else
-		{
-			FAPItemSlot& Slot = Items.AddDefaulted_GetRef();
-			Slot.Item = Item;
-			Slot.Quantity = Count;
-		}
+		const APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+		if (!Pawn || Player->IsDead() || Receivers.Contains(Player)) return;
+		if (FVector::DistSquared(Pawn->GetActorLocation(), Location) > MaxDistanceSquared) return;
+		Receivers.Add(Player);
+	};
+	if (Killer)
+	{
+		AddIfEligible(Killer);
+		for (AAPPlayerState* Member : UAPMMOLibrary::GetPartyMembersInRange(Killer, Location, Settings->PartyShareRadius)) AddIfEligible(Member);
 	}
-	const int32 LootGold = bDropGoldAsLoot ? GoldReward : 0;
-	if (Items.IsEmpty() && LootGold <= 0) return;
-
-	TSubclassOf<AAPLootDrop> DropClass = LootDropClass;
-	if (!DropClass) DropClass = GetDefault<UAPMMOSettings>()->DefaultLootDropClass.LoadSynchronous();
-	if (!DropClass) DropClass = AAPLootDrop::StaticClass();
-
-	FVector Location = GetActorLocation();
-	Location.Z -= GetSimpleCollisionHalfHeight() * 0.8f;
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	if (AAPLootDrop* Drop = World->SpawnActor<AAPLootDrop>(DropClass, Location, FRotator::ZeroRotator, Params))
+	for (const TPair<TWeakObjectPtr<APawn>, float>& Threat : ThreatTable)
 	{
-		Drop->InitLoot(Items, LootGold, LootOwner);
+		if (const APawn* Pawn = Threat.Key.Get(); Pawn && Threat.Value > 0.0f) AddIfEligible(Pawn->GetPlayerState<AAPPlayerState>());
+	}
+	return Receivers;
+}
+
+void AEnemyBase::SpawnPersonalLoot(const TArray<AAPPlayerState*>& Receivers)
+{
+	if (!GetWorld() || Receivers.IsEmpty() || (LootTable.IsEmpty() && !(bDropGoldAsLoot && GoldReward > 0))) return;
+
+	const int32 GoldEach = bDropGoldAsLoot && GoldReward > 0 ? FMath::Max(1, GoldReward / Receivers.Num()) : 0;
+
+	for (AAPPlayerState* Receiver : Receivers)
+	{
+		// Separate rolls per player.
+		TArray<FAPItemSlot> Rolled;
+		for (const FAPLootEntry& Entry : LootTable)
+		{
+			if (FMath::FRand() >= Entry.DropChance) continue;
+			UAPItemDataAsset* Item = Receiver->ResolveItemDataTableRow(Entry.ItemRow);
+			if (!Item) continue;
+			const int32 Count = FMath::RandRange(FMath::Max(1, Entry.MinCount), FMath::Max(Entry.MinCount, Entry.MaxCount));
+			if (Item->IsEquipment())
+			{
+				for (int32 Index = 0; Index < Count; ++Index) { FAPItemSlot& Slot = Rolled.AddDefaulted_GetRef(); Slot.Item = Item; Slot.Quantity = 1; }
+			}
+			else
+			{
+				FAPItemSlot& Slot = Rolled.AddDefaulted_GetRef();
+				Slot.Item = Item;
+				Slot.Quantity = Count;
+			}
+		}
+		if (MaxDropsPerPlayer > 0 && Rolled.Num() > MaxDropsPerPlayer)
+		{
+			for (int32 Index = Rolled.Num() - 1; Index > 0; --Index) Rolled.Swap(Index, FMath::RandRange(0, Index));
+			Rolled.SetNum(MaxDropsPerPlayer);
+		}
+		// Same level as the enemy (a dungeon copy's drops vanish with it).
+		for (const FAPItemSlot& Slot : Rolled) AAPLootDrop::SpawnPersonalDrop(GetWorld(), LootDropClass, Receiver, Slot, 0, GetActorLocation(), GetLevel(), this);
+		if (GoldEach > 0) AAPLootDrop::SpawnPersonalDrop(GetWorld(), LootDropClass, Receiver, FAPItemSlot(), GoldEach, GetActorLocation(), GetLevel(), this);
 	}
 }
 
@@ -342,6 +366,22 @@ void AEnemyBase::SetEnemyLevel(int32 NewLevel)
 	CurrentHealth = MaxHealth;
 	OnHealthChanged(CurrentHealth, MaxHealth);
 	EnemyHealthChangedDelegate.Broadcast(CurrentHealth, MaxHealth);
+}
+
+void AEnemyBase::ApplyDifficulty(int32 LevelBonus, float InHealthMultiplier, float DamageMultiplier, float RewardMultiplier)
+{
+	if (!HasAuthority() || bIsDead || bDifficultyApplied) return;
+	bDifficultyApplied = true;
+	if (LevelBonus != 0) SetEnemyLevel(EnemyLevel + LevelBonus);
+	MaxHealth = FMath::Max(1.0f, MaxHealth * FMath::Max(0.01f, InHealthMultiplier));
+	CurrentHealth = MaxHealth;
+	AttackDamage *= FMath::Max(0.0f, DamageMultiplier);
+	SkillDamage *= FMath::Max(0.0f, DamageMultiplier);
+	ExperienceReward = FMath::Max(0, FMath::RoundToInt(ExperienceReward * FMath::Max(0.0f, RewardMultiplier)));
+	GoldReward = FMath::Max(0, FMath::RoundToInt(GoldReward * FMath::Max(0.0f, RewardMultiplier)));
+	OnHealthChanged(CurrentHealth, MaxHealth);
+	EnemyHealthChangedDelegate.Broadcast(CurrentHealth, MaxHealth);
+	ForceNetUpdate();
 }
 
 void AEnemyBase::UpdateAI()
@@ -665,8 +705,9 @@ void AEnemyBase::Die(AController* Killer)
 				if (DirectGold > 0) KillerPlayerState->AddGold(DirectGold);
 				KillerPlayerState->AddUltimateGauge(UltimateGaugeReward);
 			}
-			SpawnLoot(KillerPlayerState);
+			SpawnPersonalLoot(GatherLootReceivers(KillerPlayerState));
 		}
+		UAPInstanceSubsystem::NotifyEnemyDefeated(this, Killer);
 		ThreatTable.Reset();
 	}
 

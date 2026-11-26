@@ -8,6 +8,7 @@
 class UAnimInstance;
 class USkeletalMesh;
 class UTexture2D;
+class UMediaSource;
 
 /**
  * One selectable player character and their level-one base combat stats.
@@ -59,6 +60,20 @@ struct ARPIEL_API FPlayerCharacterDataRow : public FTableRowBase
 	/** Profile image shown by the character window. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
 	TSoftObjectPtr<UTexture2D> Portrait;
+
+	/** ID photo used by both character selection and recruitment. Falls back to Portrait. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	TSoftObjectPtr<UTexture2D> CertificatePortrait;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	FText ClassDisplayName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI", meta = (MultiLine = "true"))
+	FText ClassDescription;
+
+	/** Media Player source for the class demonstration panel. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	TSoftObjectPtr<UMediaSource> ClassPreviewVideo;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character")
 	TObjectPtr<USkeletalMesh> SkeletalMesh = nullptr;

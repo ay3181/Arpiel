@@ -6,6 +6,7 @@
 #include "Arpiel/Gameplay/APProgression.h"
 #include "Arpiel/Gameplay/APSkillData.h"
 #include "Arpiel/Character/Player/PlayerCharacterData.h"
+#include "Arpiel/MMO/APDungeonTypes.h"
 #include "Arpiel/MMO/APSaveTypes.h"
 #include "APPlayerState.generated.h"
 
@@ -85,6 +86,35 @@ public:
 	void ImportSaveData(const FAPPlayerSaveData& InData);
 	/** True once ImportSaveData ran for this PlayerState (prevents level defaults from overwriting it). */
 	bool HasLoadedSaveData() const { return bHasRestoredRuntimeState; }
+
+	// ---- Dungeons: daily entries + current instance ----
+	/** Entries left today for a dungeon; -1 = unlimited. Owner client reads its replicated counters. */
+	UFUNCTION(BlueprintPure, Category = "Dungeon") int32 GetRemainingEntries(FName DungeonId) const;
+	/** 0 = unlimited (dungeon table DailyLimit). */
+	UFUNCTION(BlueprintPure, Category = "Dungeon") int32 GetDailyLimit(FName DungeonId) const;
+	/** Server: uses one entry. False when none are left today. */
+	bool ConsumeDungeonEntry(FName DungeonId);
+	/** Server: gives one entry back (the dungeon could not be entered). */
+	void RefundDungeonEntry(FName DungeonId);
+	/** "yyyy-mm-dd" of the current game day (server clock, shifted by the reset hour). */
+	static FString GetCurrentDayKey();
+	/** Snapshot / save helpers. */
+	void GetDailyEntries(FString& OutDayKey, TArray<FAPDailyEntryCount>& OutEntries) const { OutDayKey = DailyDayKey; OutEntries = DailyEntries; }
+	void SetDailyEntries(const FString& InDayKey, const TArray<FAPDailyEntryCount>& InEntries);
+
+	/** Server: joined an instance. ReturnTransform is where the player goes back to (and what gets saved meanwhile). */
+	void SetInstanceReturn(const FTransform& ReturnTransform) { InstanceReturnTransform = ReturnTransform; bHasInstanceReturn = true; }
+	bool GetInstanceReturn(FTransform& OutTransform) const { OutTransform = InstanceReturnTransform; return bHasInstanceReturn; }
+	/** Server: arrived inside (DungeonId / package replicated to everyone, e.g. for HUD and anim). */
+	void SetActiveInstance(FName DungeonId, FName PackageName);
+	/** Server: back home. */
+	void ClearInstance();
+	/** True while this player is inside a dungeon / training copy (any machine). */
+	UFUNCTION(BlueprintPure, Category = "Dungeon") bool IsInDungeonInstance() const { return !ActiveDungeonId.IsNone(); }
+	UFUNCTION(BlueprintPure, Category = "Dungeon") FName GetActiveDungeonId() const { return ActiveDungeonId; }
+	FName GetActiveInstancePackage() const { return ActiveInstancePackage; }
+	/** Any machine: entered / left an instance. */
+	FOnPlayerProfileChanged OnInstanceChanged;
 
 	// ---- Death ----
 	/** Server: brings a dead player back with HealthPercent (0-1) of max health and mana. */
@@ -223,6 +253,19 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Party") int32 PartyId = 0;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Party") bool bIsPartyLeader = false;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Friends") TArray<FString> Friends;
+
+	/** Entries used today per dungeon (owner only). */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Dungeon") TArray<FAPDailyEntryCount> DailyEntries;
+	/** Server only: the day DailyEntries belong to. */
+	FString DailyDayKey;
+	/** Server: starts a new day when the day key changed. */
+	void RefreshDailyCounters();
+	float DailyRefreshElapsed = 0.0f;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Instance, Category = "Dungeon") FName ActiveDungeonId;
+	UPROPERTY(ReplicatedUsing = OnRep_Instance) FName ActiveInstancePackage;
+	UFUNCTION() void OnRep_Instance();
+	FTransform InstanceReturnTransform;
+	bool bHasInstanceReturn = false;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "1.0")) float UltimateGaugeMaximum = 100.0f;
 
 private:

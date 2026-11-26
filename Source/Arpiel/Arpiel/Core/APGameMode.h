@@ -37,6 +37,8 @@ public:
 	AAPGameMode();
 
 	virtual void InitGameState() override;
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
+	virtual APawn* SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual FString InitNewPlayer(APlayerController* NewPlayerController, const FUniqueNetIdRepl& UniqueId, const FString& Options, const FString& Portal = TEXT("")) override;
@@ -50,6 +52,8 @@ public:
 	/** Server: revives the player at the closest respawn point now. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Respawn")
 	void RespawnPlayer(AController* Controller);
+	/** Server: revives (if dead) and restarts the player at Transform now (training arena / leaving it while dead). */
+	void RespawnPlayerAtTransform(AController* Controller, const FTransform& Transform);
 
 	// ---- Zones ----
 	/** Server: moves a player (or the whole group in single-server mode) to another map. */

@@ -2,8 +2,13 @@
 
 #include "Arpiel/UI/APUIManagerSubsystem.h"
 #include "Arpiel/UI/Story/APStoryDialogueWidget.h"
+#include "Arpiel/Core/APGameInstance.h"
+#include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 
 AAPStoryDialogueController::AAPStoryDialogueController()
@@ -11,17 +16,69 @@ AAPStoryDialogueController::AAPStoryDialogueController()
 	PrimaryActorTick.bCanEverTick = false;
 }
 
+bool AAPStoryDialogueController::ResolvePlayerStory(const APlayerController* InPlayerController, UDataTable*& OutTable, FName& OutPlayerCharacterId) const
+{
+	OutTable = nullptr;
+	OutPlayerCharacterId = NAME_None;
+	FPlayerCharacterDataRow CharacterData;
+	const APlayerController* PlayerController = InPlayerController ? InPlayerController : GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const AAPPlayerState* PlayerState = PlayerController ? PlayerController->GetPlayerState<AAPPlayerState>() : nullptr;
+	const UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>();
+	if (PlayerState && PlayerState->GetCharacterData(CharacterData))
+	{
+		OutPlayerCharacterId = PlayerState->GetCharacterRow().RowName;
+	}
+	else if (!InPlayerController && GameInstance && GameInstance->GetSelectedPlayerCharacterData(CharacterData))
+	{
+		OutPlayerCharacterId = GameInstance->GetSelectedCharacterRowName();
+	}
+	if (CharacterData.CharacterClass == EAPCharacterClass::None)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: player class is unavailable."));
+		return false;
+	}
+	if (const TObjectPtr<UDataTable>* ConfiguredTable = StoryTablesByClass.Find(CharacterData.CharacterClass))
+	{
+		OutTable = ConfiguredTable->Get();
+	}
+	else if (CharacterData.CharacterClass == EAPCharacterClass::Mage)
+	{
+		OutTable = StoryDialogueTable;
+	}
+	if (!IsValid(OutTable) || OutTable->GetRowStruct() != FAPStoryDialogueRow::StaticStruct())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: no valid table for player class %d."), static_cast<int32>(CharacterData.CharacterClass));
+		return false;
+	}
+	if (OutPlayerCharacterId.IsNone() || !IsValid(CharacterTable) ||
+		!CharacterTable->FindRow<FAPStoryCharacterRow>(OutPlayerCharacterId, TEXT("Resolve Story Player"), false))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: character '%s' is missing from the story character table."), *OutPlayerCharacterId.ToString());
+		return false;
+	}
+	return true;
+}
+
 bool AAPStoryDialogueController::StartStory(const FName InSceneId)
 {
-	if (InSceneId.IsNone() || !DialogueWidgetClass || !IsValid(StoryDialogueTable) || !IsValid(CharacterTable))
+	return StartStoryForPlayer(InSceneId, nullptr);
+}
+
+bool AAPStoryDialogueController::StartStoryForPlayer(const FName InSceneId, APlayerController* InPlayerController)
+{
+	UDataTable* SelectedTable = nullptr;
+	FName SelectedPlayerCharacterId;
+	if (InSceneId.IsNone() || !DialogueWidgetClass || !IsValid(CharacterTable) ||
+		!ResolvePlayerStory(InPlayerController, SelectedTable, SelectedPlayerCharacterId))
 	{
 		return false;
 	}
 
 	CancelStory();
 	CloseCompactScene(false);
+	ActiveStoryTable = SelectedTable;
 	TArray<FAPStoryDialogueRow*> AllRows;
-	StoryDialogueTable->GetAllRows(TEXT("Start Story"), AllRows);
+	ActiveStoryTable->GetAllRows(TEXT("Start Story"), AllRows);
 	for (const FAPStoryDialogueRow* Row : AllRows)
 	{
 		if (Row && Row->SceneId == InSceneId)
@@ -32,6 +89,7 @@ bool AAPStoryDialogueController::StartStory(const FName InSceneId)
 
 	if (ActiveRows.IsEmpty())
 	{
+		ActiveStoryTable = nullptr;
 		return false;
 	}
 
@@ -46,13 +104,14 @@ bool AAPStoryDialogueController::StartStory(const FName InSceneId)
 	if (!IsValid(ActiveWidget))
 	{
 		ActiveRows.Reset();
+		ActiveStoryTable = nullptr;
 		return false;
 	}
 
 	ActiveWidget->OnAdvanceRequested.AddUniqueDynamic(this, &ThisClass::HandleAdvanceRequested);
 	ActiveWidget->OnChoiceSelected.AddUniqueDynamic(this, &ThisClass::HandleChoiceSelected);
 	ActiveWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleDialogueClosed);
-	UAPStoryDialogueDataLibrary::ResetDialogueState(PlayerCharacterId, RuntimeState);
+	UAPStoryDialogueDataLibrary::ResetDialogueState(SelectedPlayerCharacterId, RuntimeState);
 	ActiveSceneId = InSceneId;
 	NextRowIndex = 0;
 	bIsStoryPlaying = true;
@@ -147,15 +206,16 @@ bool AAPStoryDialogueController::StartMiniScene(FName InSceneId)
 
 bool AAPStoryDialogueController::StartCompactScene(FName InSceneId, bool bQuest)
 {
-	if (InSceneId.IsNone() || !IsValid(StoryDialogueTable) || !IsValid(CharacterTable) ||
-		StoryDialogueTable->GetRowStruct() != FAPStoryDialogueRow::StaticStruct() ||
+	UDataTable* SelectedTable = nullptr;
+	FName SelectedPlayerCharacterId;
+	if (InSceneId.IsNone() || !IsValid(CharacterTable) || !ResolvePlayerStory(nullptr, SelectedTable, SelectedPlayerCharacterId) ||
 		(bQuest ? !QuestDialogueWidgetClass : !MiniDialogueWidgetClass))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Compact dialogue: check scene ID, story table, character table and widget class."));
 		return false;
 	}
 	TArray<FAPStoryDialogueRow*> Rows;
-	StoryDialogueTable->GetAllRows(TEXT("Start compact scene"), Rows);
+	SelectedTable->GetAllRows(TEXT("Start compact scene"), Rows);
 	TArray<const FAPStoryDialogueRow*> Selected;
 	for (const FAPStoryDialogueRow* Row : Rows)
 	{
@@ -199,6 +259,7 @@ bool AAPStoryDialogueController::StartCompactScene(FName InSceneId, bool bQuest)
 		MiniWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleCompactClosed);
 	}
 	CompactRows = MoveTemp(Selected);
+	ActiveCompactTable = SelectedTable;
 	CompactSceneId = InSceneId;
 	CompactIndex = 0;
 	QuestState = FAPQuestDialogueRuntimeState();
@@ -268,6 +329,7 @@ void AAPStoryDialogueController::ClearCompactScene()
 	QuestWidget = nullptr;
 	MiniWidget = nullptr;
 	CompactRows.Reset();
+	ActiveCompactTable = nullptr;
 	CompactSceneId = NAME_None;
 	CompactIndex = 0;
 	bCompactPlaying = false;
@@ -333,6 +395,7 @@ void AAPStoryDialogueController::ClearActiveStory()
 		ActiveWidget->OnCloseRequested.RemoveDynamic(this, &ThisClass::HandleDialogueClosed);
 	}
 	ActiveRows.Reset();
+	ActiveStoryTable = nullptr;
 	ActiveChoiceTargets.Reset();
 	ActiveWidget = nullptr;
 	RuntimeState = FAPStoryDialogueRuntimeState();
@@ -343,12 +406,12 @@ void AAPStoryDialogueController::ClearActiveStory()
 
 int32 AAPStoryDialogueController::FindActiveRowIndex(const FName RowName) const
 {
-	if (RowName.IsNone() || !IsValid(StoryDialogueTable))
+	if (RowName.IsNone() || !IsValid(ActiveStoryTable))
 	{
 		return INDEX_NONE;
 	}
 
-	const FAPStoryDialogueRow* TargetRow = StoryDialogueTable->FindRow<FAPStoryDialogueRow>(RowName, TEXT("Find Story Branch Target"), false);
+	const FAPStoryDialogueRow* TargetRow = ActiveStoryTable->FindRow<FAPStoryDialogueRow>(RowName, TEXT("Find Story Branch Target"), false);
 	return TargetRow ? ActiveRows.IndexOfByKey(TargetRow) : INDEX_NONE;
 }
 

@@ -1,6 +1,7 @@
 #include "Arpiel/MMO/APChatComponent.h"
 
 #include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/Character/Player/PlayerCharacter.h"
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/MMO/APMMOLibrary.h"
 #include "Arpiel/MMO/APSocialComponent.h"
@@ -170,9 +171,26 @@ void UAPChatComponent::ExecuteCommand(const FString& Command, const FString& Arg
 		for (const AAPPlayerState* Player : UAPMMOLibrary::GetAllPlayers(this)) Names.Add(FString::Printf(TEXT("%s(Lv.%d)"), *Player->GetCharacterName(), Player->GetCharacterLevel()));
 		SendSystemMessage(Controller, FString::Printf(TEXT("접속자 %d명: %s"), Names.Num(), *FString::Join(Names, TEXT(", "))));
 	}
+	else if (Command == TEXT("/emotes") || Command == TEXT("/감정표현"))
+	{
+		const APlayerCharacter* Character = Controller ? Cast<APlayerCharacter>(Controller->GetPawn()) : nullptr;
+		TArray<FString> Names;
+		if (Character) for (const FName& Name : Character->GetEmoteNames()) Names.Add(TEXT("/") + Name.ToString());
+		SendSystemMessage(Controller, Names.IsEmpty() ? TEXT("등록된 감정표현이 없습니다.") : FString::Printf(TEXT("감정표현: %s"), *FString::Join(Names, TEXT(" "))));
+	}
 	else
 	{
-		SendSystemMessage(Controller, FString::Printf(TEXT("알 수 없는 명령어: %s"), *Command));
+		// "/인사" -> the emote named 인사 on this character's Blueprint.
+		APlayerCharacter* Character = Controller ? Cast<APlayerCharacter>(Controller->GetPawn()) : nullptr;
+		const FName EmoteName(*Command.RightChop(1));
+		if (Character && Character->HasEmote(EmoteName))
+		{
+			if (!Character->PlayEmote(EmoteName)) SendSystemMessage(Controller, TEXT("지금은 감정표현을 할 수 없습니다."));
+		}
+		else
+		{
+			SendSystemMessage(Controller, FString::Printf(TEXT("알 수 없는 명령어: %s  (/감정표현 으로 목록 보기)"), *Command));
+		}
 	}
 }
 

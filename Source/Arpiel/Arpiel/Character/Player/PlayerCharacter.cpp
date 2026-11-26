@@ -10,6 +10,7 @@
 #include "Arpiel/UI/GameScreen/Minimap/APMinimapCaptureComponent.h"
 #include "Arpiel/MMO/UI/APPlayerNameplateComponent.h"
 #include "Arpiel/Core/APGameMode.h"
+#include "Arpiel/MMO/APInstanceSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -20,6 +21,7 @@
 #include "Animation/AnimMontage.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -75,6 +77,15 @@ void APlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 void APlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	// Movement sweeps ignore only other players. World geometry, NPCs and enemies
+	// keep their existing collision responses.
+	for (TActorIterator<APlayerCharacter> It(GetWorld()); It; ++It)
+	{
+		APlayerCharacter* OtherPlayer = *It;
+		if (OtherPlayer == this) continue;
+		GetCapsuleComponent()->IgnoreActorWhenMoving(OtherPlayer, true);
+		OtherPlayer->GetCapsuleComponent()->IgnoreActorWhenMoving(this, true);
+	}
 	// Only the local player's pawn renders the minimap capture.
 	if (MinimapCaptureComponent && !IsLocallyControlled())
 	{
@@ -86,6 +97,13 @@ void APlayerCharacter::BeginPlay()
 
 void APlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (GetWorld())
+	{
+		for (TActorIterator<APlayerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (*It != this) It->GetCapsuleComponent()->IgnoreActorWhenMoving(this, false);
+		}
+	}
 	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>(); APPlayerState && ProfileChangedHandle.IsValid())
 	{
 		APPlayerState->OnProfileChanged.Remove(ProfileChangedHandle);
@@ -158,6 +176,11 @@ void APlayerCharacter::Tick(float DeltaTime)
 		}
 	}
 	UpdateActionStates();
+	// Walking away cancels an emote on every machine (velocity is replicated for other players).
+	if (ActiveEmoteMontage && GetWorld()->GetTimeSeconds() - EmoteStartTime > 0.3f && GetVelocity().SizeSquared2D() > FMath::Square(EmoteCancelSpeed))
+	{
+		StopEmoteLocal();
+	}
 	if (IsLocallyControlled() || HasAuthority())
 	{
 		UpdateAttackFacing(DeltaTime);
@@ -214,6 +237,7 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 				GameState->RegisterPlayerHit();
 				if (APPlayerState->IsDead()) GameState->RegisterPlayerIncapacitation();
 			}
+			UAPInstanceSubsystem::NotifyPlayerHit(APPlayerState, APPlayerState->IsDead());
 		}
 		DamageNumberComponent->ShowDamage(FinalDamage);
 		if (APPlayerState->IsDead())
@@ -244,6 +268,7 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 
 void APlayerCharacter::BeginSkillCastLock(bool bInvulnerable)
 {
+	StopEmoteLocal();
 	if (bIsDead)
 	{
 		return;
@@ -285,6 +310,7 @@ void APlayerCharacter::EndSkillCastLock()
 
 void APlayerCharacter::BeginBasicAttack(AActor* Target)
 {
+	StopEmoteLocal();
 	if (!CanAttack())
 	{
 		return;
@@ -400,6 +426,7 @@ void APlayerCharacter::MulticastSkillHitReacted_Implementation(float Damage)
 
 void APlayerCharacter::HandleDeath()
 {
+	StopEmoteLocal();
 	if (bIsDead) return;
 	bIsDead = true;
 	bIsAttacking = false;
@@ -686,4 +713,104 @@ float APlayerCharacter::GetTargetHeight() const
 	case 4: return FaceTargetHeight;
 	default: return 0.0f;
 	}
+}
+
+// ------------------------------------------------------------------ Emotes
+
+bool APlayerCharacter::HasEmote(FName EmoteName) const
+{
+	const TObjectPtr<UAnimMontage>* Montage = EmoteMontages.Find(EmoteName);
+	return Montage && *Montage;
+}
+
+TArray<FName> APlayerCharacter::GetEmoteNames() const
+{
+	TArray<FName> Names;
+	for (const TPair<FName, TObjectPtr<UAnimMontage>>& Pair : EmoteMontages)
+	{
+		if (Pair.Value) Names.Add(Pair.Key);
+	}
+	return Names;
+}
+
+bool APlayerCharacter::IsPlayingEmote() const
+{
+	const UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	return ActiveEmoteMontage && AnimInstance && AnimInstance->Montage_IsPlaying(ActiveEmoteMontage);
+}
+
+bool APlayerCharacter::CanPlayEmote(FName EmoteName) const
+{
+	return HasEmote(EmoteName) && !bIsDead && !bIsStunned && !bIsKnockedDown && !bIsCasting && !bIsAttacking
+		&& !IsBasicAttackMontagePlaying();
+}
+
+bool APlayerCharacter::PlayEmote(FName EmoteName)
+{
+	if (!CanPlayEmote(EmoteName))
+	{
+		return false;
+	}
+	if (!HasAuthority())
+	{
+		ServerPlayEmote(EmoteName);
+		return true;
+	}
+	// Stop click-to-move so the emote is not cancelled on its first frame.
+	if (AController* OwningController = GetController()) OwningController->StopMovement();
+	GetCharacterMovement()->StopMovementImmediately();
+	MulticastPlayEmote(EmoteName);
+	return true;
+}
+
+void APlayerCharacter::ServerPlayEmote_Implementation(FName EmoteName)
+{
+	PlayEmote(EmoteName);
+}
+
+void APlayerCharacter::MulticastPlayEmote_Implementation(FName EmoteName)
+{
+	const TObjectPtr<UAnimMontage>* Montage = EmoteMontages.Find(EmoteName);
+	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (!Montage || !*Montage || !AnimInstance)
+	{
+		return;
+	}
+	if (IsLocallyControlled())
+	{
+		if (AController* OwningController = GetController()) OwningController->StopMovement();
+	}
+	StopEmoteLocal();
+	ActiveEmoteMontage = *Montage;
+	EmoteStartTime = GetWorld()->GetTimeSeconds();
+	AnimInstance->Montage_Play(ActiveEmoteMontage, 1.0f);
+	OnEmotePlayed(EmoteName);
+}
+
+void APlayerCharacter::StopEmote()
+{
+	if (HasAuthority()) MulticastStopEmote();
+	else StopEmoteLocal();
+}
+
+void APlayerCharacter::MulticastStopEmote_Implementation()
+{
+	StopEmoteLocal();
+}
+
+void APlayerCharacter::StopEmoteLocal()
+{
+	if (!ActiveEmoteMontage) return;
+	if (UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+	{
+		if (AnimInstance->Montage_IsPlaying(ActiveEmoteMontage)) AnimInstance->Montage_Stop(0.2f, ActiveEmoteMontage);
+	}
+	ActiveEmoteMontage = nullptr;
+}
+
+bool APlayerCharacter::IsInDungeon() const
+{
+	const AAPGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	const AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	return (GameState && GameState->IsInDungeon()) || (APPlayerState && APPlayerState->IsInDungeonInstance());
 }

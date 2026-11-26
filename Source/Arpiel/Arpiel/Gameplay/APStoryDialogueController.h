@@ -5,10 +5,12 @@
 #include "Arpiel/UI/Story/APStoryDialogueData.h"
 #include "Arpiel/UI/Story/APMiniDialogueData.h"
 #include "Arpiel/UI/Story/APQuestDialogueData.h"
+#include "Arpiel/Item/APItemTypes.h"
 #include "APStoryDialogueController.generated.h"
 
 class UAPStoryDialogueWidget;
 class UDataTable;
+class APlayerController;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPStorySceneEvent, FName, SceneId);
 
@@ -27,6 +29,10 @@ public:
 	/** Starts every row whose SceneId matches InSceneId, ordered by Order. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
 	bool StartStory(FName InSceneId);
+
+	/** Use this from player-specific triggers so the correct player's class selects the script. */
+	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
+	bool StartStoryForPlayer(FName InSceneId, APlayerController* InPlayerController);
 
 	/** Plays story-table rows in the compact quest or mini widget, sorted by Order. */
 	UFUNCTION(BlueprintCallable, Category = "Story Dialogue")
@@ -62,15 +68,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
 	TSubclassOf<UAPStoryDialogueWidget> DialogueWidgetClass;
 
-	/** Data table containing FAPStoryDialogueRow rows, such as DT_StoryLines_Miyu. */
+	/** Legacy story table. Used for Mage until a class entry is configured. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
 	TObjectPtr<UDataTable> StoryDialogueTable;
 
+	/** Story rows for each playable class. Configure this on the shared dialogue Blueprint. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
-	TObjectPtr<UDataTable> CharacterTable;
+	TMap<EAPCharacterClass, TObjectPtr<UDataTable>> StoryTablesByClass;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
-	FName PlayerCharacterId = TEXT("Player");
+	TObjectPtr<UDataTable> CharacterTable;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
 	int32 StoryZOrder = 10;
@@ -103,6 +110,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAPMiniDialogueWidget> MiniWidget;
 	TArray<const FAPStoryDialogueRow*> CompactRows;
+	UPROPERTY(Transient)
+	TObjectPtr<UDataTable> ActiveCompactTable;
 	FAPQuestDialogueRuntimeState QuestState;
 	FAPMiniDialogueRuntimeState MiniState;
 	FName CompactSceneId;
@@ -124,8 +133,11 @@ private:
 
 	void ClearActiveStory();
 	void FinishStory();
+	bool ResolvePlayerStory(const APlayerController* InPlayerController, UDataTable*& OutTable, FName& OutPlayerCharacterId) const;
 
 	TArray<const FAPStoryDialogueRow*> ActiveRows;
+	UPROPERTY(Transient)
+	TObjectPtr<UDataTable> ActiveStoryTable;
 	TObjectPtr<UAPStoryDialogueWidget> ActiveWidget;
 	FAPStoryDialogueRuntimeState RuntimeState;
 	FName ActiveSceneId;

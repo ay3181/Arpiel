@@ -1,6 +1,7 @@
 #include "Arpiel/UI/GameScreen/APDungeonResultWidget.h"
 
 #include "Arpiel/Core/APGameInstance.h"
+#include "Arpiel/Controller/APPlayerController.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "GameFramework/PlayerController.h"
@@ -32,8 +33,19 @@ void UAPDungeonResultWidget::HandleTownButtonClicked()
 bool UAPDungeonResultWidget::ReturnToTown()
 {
 	if (bReturningToTown || !Result.bFinished || TownLevelName.IsNone()) return false;
-	const APlayerController* Player = GetOwningPlayer();
+	APlayerController* Player = GetOwningPlayer();
 	if (!IsValid(Player) || !Player->IsLocalController()) return false;
+	// Online: the server moves the group (host / party leader, or when everyone agreed).
+	if (Player->GetNetMode() != NM_Standalone)
+	{
+		if (AAPPlayerController* APController = Cast<AAPPlayerController>(Player))
+		{
+			APController->ServerRequestReturnToTown(TownLevelName);
+			bReturningToTown = true;
+			return true;
+		}
+		return false;
+	}
 	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>())
 	{
 		GameInstance->CaptureActivePlayerState();

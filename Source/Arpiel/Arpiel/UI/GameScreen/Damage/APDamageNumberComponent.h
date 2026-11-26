@@ -16,7 +16,10 @@ class ARPIEL_API UAPDamageNumberComponent : public USceneComponent
 public:
 	UAPDamageNumberComponent();
 
-	/** Shows final damage dealt to this component's owner. */
+	/**
+	 * Shows final damage dealt to this component's owner. Called on the server, it is multicast so every
+	 * client near the owner sees the number (the dedicated server itself never creates widgets).
+	 */
 	UFUNCTION(BlueprintCallable, Category = "Damage Number")
 	void ShowDamage(float Damage, bool bIsCritical = false);
 
@@ -38,6 +41,10 @@ protected:
 	float HorizontalRandomOffset = 10.0f;
 
 private:
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastShowDamage(float Damage, bool bIsCritical);
+	void ShowDamageLocal(float Damage, bool bIsCritical);
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidgetComponent>> ActiveDamageWidgets;
 

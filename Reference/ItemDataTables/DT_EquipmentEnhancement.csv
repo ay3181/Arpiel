@@ -1,0 +1,14 @@
+Name,EnhancementLevel,Tier,StatMultiplier,IncreaseFromPrev,RequiredGemGrade,GemCount
+Plus0,0,Basic,1,0,Lower,0
+Plus1,1,Basic,1.015,0.015,Lower,3
+Plus2,2,Basic,1.03,0.015,Lower,5
+Plus3,3,Intermediate,1.055,0.025,Middle,3
+Plus4,4,Intermediate,1.075,0.02,Middle,5
+Plus5,5,Intermediate,1.095,0.02,Middle,7
+Plus6,6,Advanced,1.125,0.03,Upper,3
+Plus7,7,Advanced,1.15,0.025,Upper,5
+Plus8,8,Advanced,1.175,0.025,Upper,7
+Plus9,9,Master,1.215,0.04,Supreme,3
+Plus10,10,Master,1.25,0.035,Supreme,5
+Plus11,11,Master,1.28,0.03,Supreme,7
+Plus12,12,Master,1.31,0.03,Supreme,10

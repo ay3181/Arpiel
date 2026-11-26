@@ -7,11 +7,18 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "Net/UnrealNetwork.h"
 
 AAPSkill_Frog::AAPSkill_Frog()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
+}
+
+void AAPSkill_Frog::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AAPSkill_Frog, ReplicatedTotalJumps, COND_InitialOnly);
 }
 
 void AAPSkill_Frog::OnSkillStarted()
@@ -45,7 +52,16 @@ void AAPSkill_Frog::OnSkillStarted()
 	// Jumps = enemies in the area right now (capped). 0 enemies -> 1 jump, no extra mana.
 	const int32 EnemiesInArea = FindEnemiesInRadius(TargetLocation, SkillData.AreaRadius).Num();
 	const int32 WantedJumps = FMath::Clamp(EnemiesInArea, 1, FMath::Max(1, MaxJumps));
-	TotalJumps = PayForJumps(WantedJumps);
+	// Only the server spends mana; clients use the result it replicated with the cast.
+	if (HasAuthority())
+	{
+		TotalJumps = PayForJumps(WantedJumps);
+		ReplicatedTotalJumps = TotalJumps;
+	}
+	else
+	{
+		TotalJumps = FMath::Max(1, ReplicatedTotalJumps);
+	}
 
 	if (bDrawDebug)
 	{

@@ -14,6 +14,45 @@ AAPSkill_PaperCrane::AAPSkill_PaperCrane()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
+	SetReplicateMovement(true);
+	SetNetUpdateFrequency(60.0f);
+}
+
+void AAPSkill_PaperCrane::CreateCraneMesh()
+{
+	if (!CraneMesh || CraneMeshComponent)
+	{
+		return;
+	}
+	CraneMeshComponent = NewObject<UStaticMeshComponent>(this);
+	CraneMeshComponent->SetStaticMesh(CraneMesh);
+	CraneMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CraneMeshComponent->SetGenerateOverlapEvents(false);
+	CraneMeshComponent->SetupAttachment(GetRootComponent());
+	CraneMeshComponent->RegisterComponent();
+	CraneMeshComponent->SetRelativeScale3D(CraneMeshScale);
+}
+
+void AAPSkill_PaperCrane::OnSkillStartedCosmetic()
+{
+	CreateCraneMesh();
+}
+
+void AAPSkill_PaperCrane::MulticastCraneHit_Implementation(AEnemyBase* Enemy, FVector_NetQuantize HitLocation, float Damage)
+{
+	if (CraneMeshComponent) CraneMeshComponent->SetVisibility(false);
+	OnCraneHit(Enemy, HitLocation, Damage);
+}
+
+void AAPSkill_PaperCrane::MulticastCraneFizzleStarted_Implementation()
+{
+	OnCraneFizzleStarted();
+}
+
+void AAPSkill_PaperCrane::MulticastCraneVanished_Implementation()
+{
+	if (CraneMeshComponent) CraneMeshComponent->SetVisibility(false);
+	OnCraneVanished();
 }
 
 bool AAPSkill_PaperCrane::IsValidTarget(const AEnemyBase* Enemy)
@@ -83,19 +122,14 @@ void AAPSkill_PaperCrane::OnSkillStarted()
 	const FVector Start = (CasterPawn ? CasterPawn->GetActorLocation() : GetActorLocation()) + FVector(0.0f, 0.0f, LaunchHeight);
 	SetActorLocation(Start);
 
-	if (CraneMesh)
-	{
-		CraneMeshComponent = NewObject<UStaticMeshComponent>(this);
-		CraneMeshComponent->SetStaticMesh(CraneMesh);
-		CraneMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		CraneMeshComponent->SetGenerateOverlapEvents(false);
-		CraneMeshComponent->SetupAttachment(GetRootComponent());
-		CraneMeshComponent->RegisterComponent();
-		CraneMeshComponent->SetRelativeScale3D(CraneMeshScale);
-	}
+	CreateCraneMesh();
 
-	// 1) Enemy under the mouse, 2) random enemy, 3) none -> fizzle.
-	AEnemyBase* Target = GetEnemyUnderCursor(CasterPawn);
+	// 1) Enemy the caster aimed at (sent with the cast), 2) enemy under a local cursor, 3) random enemy, 4) none -> fizzle.
+	AEnemyBase* Target = Cast<AEnemyBase>(TargetActor.Get());
+	if (!IsValidTarget(Target))
+	{
+		Target = GetEnemyUnderCursor(CasterPawn);
+	}
 	if (!Target)
 	{
 		Target = PickRandomEnemy();
@@ -122,8 +156,8 @@ void AAPSkill_PaperCrane::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	// Not initialised yet, or already done.
-	if (SkillId.IsNone() || bFinished)
+	// Not initialised yet, or already done. Clients only follow the replicated movement.
+	if (SkillId.IsNone() || bFinished || !HasAuthority())
 	{
 		return;
 	}
@@ -200,17 +234,13 @@ void AAPSkill_PaperCrane::HitTarget(AEnemyBase* Enemy)
 
 	const FVector HitLocation = Enemy->GetActorLocation();
 	const float Damage = HitEnemy(Enemy);
-	OnCraneHit(Enemy, HitLocation, Damage);
+	MulticastCraneHit(Enemy, HitLocation, Damage);
 
 	if (bDrawDebug)
 	{
 		DrawDebugSphere(GetWorld(), HitLocation, Enemy->GetSimpleCollisionRadius() + HitRadius, 12, FColor::Red, false, 0.5f, 0, 3.0f);
 	}
 
-	if (CraneMeshComponent)
-	{
-		CraneMeshComponent->SetVisibility(false);
-	}
 	SetLifeSpan(2.0f); // let OnCraneHit's VFX finish
 }
 
@@ -229,7 +259,7 @@ void AAPSkill_PaperCrane::StartFizzle()
 	const FVector Offset = (GetActorLocation() - FizzleCenter).GetSafeNormal2D();
 	FizzleAngle = Offset.IsNearlyZero() ? 0.0f : FMath::Atan2(Offset.Y, Offset.X);
 
-	OnCraneFizzleStarted();
+	MulticastCraneFizzleStarted();
 
 	if (FizzleTime <= 0.0f)
 	{
@@ -280,10 +310,6 @@ void AAPSkill_PaperCrane::FinishFizzle()
 		Caster->RefundSkill(SkillId, FizzleManaRefundRatio, FizzleCooldownRatio);
 	}
 
-	OnCraneVanished();
-	if (CraneMeshComponent)
-	{
-		CraneMeshComponent->SetVisibility(false);
-	}
+	MulticastCraneVanished();
 	SetLifeSpan(1.0f);
 }

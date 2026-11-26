@@ -6,18 +6,77 @@
 #include "DrawDebugHelpers.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "Net/UnrealNetwork.h"
 
 AAPSkillActor::AAPSkillActor()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+	bReplicates = true;
+	SetReplicateMovement(false);
 }
 
-void AAPSkillActor::InitSkill(FName InSkillId, AAPPlayerState* InCaster, const FVector& InTargetLocation)
+void AAPSkillActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AAPSkillActor, SkillId, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AAPSkillActor, TargetLocation, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AAPSkillActor, ReplicatedCaster, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AAPSkillActor, RandomSeed, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AAPSkillActor, TargetActor, COND_InitialOnly);
+}
+
+void AAPSkillActor::BeginPlay()
+{
+	Super::BeginPlay();
+	bLocalBeginPlayDone = true;
+	if (!HasAuthority())
+	{
+		TryStartFromReplication();
+	}
+}
+
+void AAPSkillActor::OnRep_CastInfo()
+{
+	TryStartFromReplication();
+}
+
+void AAPSkillActor::TryStartFromReplication()
+{
+	if (bSkillStarted || HasAuthority() || SkillId.IsNone() || !ReplicatedCaster || !bLocalBeginPlayDone)
+	{
+		return;
+	}
+	Caster = ReplicatedCaster;
+	if (!ReplicatedCaster->GetSkillData(SkillId, SkillData))
+	{
+		return;
+	}
+	RandomStream.Initialize(RandomSeed);
+	bSkillStarted = true;
+	if (SimulatesOnClients())
+	{
+		OnSkillStarted();
+	}
+	else
+	{
+		OnSkillStartedCosmetic();
+	}
+	if (IsValid(this))
+	{
+		ReceiveSkillStarted();
+	}
+}
+
+void AAPSkillActor::InitSkill(FName InSkillId, AAPPlayerState* InCaster, const FVector& InTargetLocation, AActor* InTargetActor)
 {
 	SkillId = InSkillId;
 	Caster = InCaster;
+	ReplicatedCaster = InCaster;
 	TargetLocation = InTargetLocation;
+	TargetActor = InTargetActor;
+	RandomSeed = FMath::Rand();
+	RandomStream.Initialize(RandomSeed);
 
 	if (!InCaster || !InCaster->GetSkillData(SkillId, SkillData))
 	{
@@ -25,6 +84,12 @@ void AAPSkillActor::InitSkill(FName InSkillId, AAPPlayerState* InCaster, const F
 		return;
 	}
 
+	StartSkill();
+}
+
+void AAPSkillActor::StartSkill()
+{
+	bSkillStarted = true;
 	OnSkillStarted();
 	if (IsValid(this))
 	{
@@ -102,7 +167,8 @@ TArray<AEnemyBase*> AAPSkillActor::FindEnemiesInRadius(const FVector& Center, fl
 
 float AAPSkillActor::HitEnemy(AEnemyBase* Enemy, float HitScale)
 {
-	if (!Enemy || Enemy->IsDead() || !Caster.IsValid())
+	// Clients run the same skill for visuals only; damage is server authoritative.
+	if (!HasAuthority() || !Enemy || Enemy->IsDead() || !Caster.IsValid())
 	{
 		return 0.0f;
 	}

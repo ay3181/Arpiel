@@ -57,8 +57,8 @@ void AAPSkill_FlowerField::OnSkillStarted()
 	for (int32 Attempt = 0; Attempt < MaxAttempts && FlowerLocations.Num() < FlowerCount; ++Attempt)
 	{
 		FVector Point = Start
-			+ Forward * FMath::FRandRange(0.0f, AreaLength)
-			+ Right * FMath::FRandRange(-AreaWidth * 0.5f, AreaWidth * 0.5f);
+			+ Forward * RandomStream.FRandRange(0.0f, AreaLength)
+			+ Right * RandomStream.FRandRange(-AreaWidth * 0.5f, AreaWidth * 0.5f);
 
 		const bool bTooClose = FlowerLocations.ContainsByPredicate([&Point, Spacing](const FVector& Existing)
 		{
@@ -82,7 +82,7 @@ void AAPSkill_FlowerField::OnSkillStarted()
 			Bud->SetGenerateOverlapEvents(false);
 			Bud->SetupAttachment(GetRootComponent());
 			Bud->RegisterComponent();
-			Bud->SetWorldLocationAndRotation(FlowerLocations[Index], FRotator(0.0f, FMath::FRandRange(0.0f, 360.0f), 0.0f));
+			Bud->SetWorldLocationAndRotation(FlowerLocations[Index], FRotator(0.0f, RandomStream.FRandRange(0.0f, 360.0f), 0.0f));
 			Bud->SetWorldScale3D(BudMeshScale);
 			BudComponents.Add(Bud);
 		}

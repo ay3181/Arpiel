@@ -1,14 +1,51 @@
 #include "Arpiel/Item/APQuickslotComponent.h"
 
 #include "Arpiel/Character/Player/APPlayerState.h"
+#include "GameFramework/PlayerController.h"
 #include "Arpiel/Item/APInventoryComponent.h"
 #include "Arpiel/Item/APItemDataAsset.h"
+#include "Net/UnrealNetwork.h"
 
 UAPQuickslotComponent::UAPQuickslotComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
 	AssignedItems.Init(nullptr, SlotCount);
+	AssignedItemRefs.SetNum(SlotCount);
 }
+void UAPQuickslotComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UAPQuickslotComponent, AssignedItemRefs, COND_OwnerOnly);
+}
+bool UAPQuickslotComponent::HasOwnerAuthority() const { const AActor* Owner = GetOwner(); return Owner && Owner->HasAuthority(); }
+void UAPQuickslotComponent::SyncAssignedRefs()
+{
+	AssignedItemRefs.SetNum(SlotCount);
+	for (int32 Index = 0; Index < SlotCount; ++Index) AssignedItemRefs[Index] = FAPItemRef::FromItem(AssignedItems.IsValidIndex(Index) ? AssignedItems[Index].Get() : nullptr);
+}
+void UAPQuickslotComponent::OnRep_AssignedItemRefs()
+{
+	AssignedItems.Init(nullptr, SlotCount);
+	for (int32 Index = 0; Index < FMath::Min(SlotCount, AssignedItemRefs.Num()); ++Index)
+		if (AssignedItemRefs[Index].IsSet()) AssignedItems[Index] = AssignedItemRefs[Index].Resolve(this);
+	OnQuickslotsChanged.Broadcast();
+}
+void UAPQuickslotComponent::RestoreAssignedItemRefs(const TArray<FAPItemRef>& InRefs)
+{
+	TArray<TObjectPtr<UAPItemDataAsset>> Items;
+	for (const FAPItemRef& Ref : InRefs) Items.Add(Ref.IsSet() ? Ref.Resolve(this) : nullptr);
+	RestoreAssignedItems(Items);
+}
+void UAPQuickslotComponent::ClientStartCooldown_Implementation(FName CooldownGroup, float Duration)
+{
+	if (const UWorld* World = GetWorld()) CooldownEndTimes.FindOrAdd(CooldownGroup) = World->GetTimeSeconds() + Duration;
+	OnQuickslotsChanged.Broadcast();
+}
+void UAPQuickslotComponent::ServerAssignFirstEmptyFromInventory_Implementation(int32 Index) { AssignFirstEmptyFromInventory(Index); }
+void UAPQuickslotComponent::ServerClearSlot_Implementation(int32 Index) { ClearSlot(Index); }
+void UAPQuickslotComponent::ServerUseSlot_Implementation(int32 Index) { UseSlot(Index); }
+void UAPQuickslotComponent::ServerUseConsumableAtInventorySlot_Implementation(int32 Index) { UseConsumableAtInventorySlot(Index); }
 
 void UAPQuickslotComponent::BeginPlay()
 {
@@ -82,11 +119,13 @@ bool UAPQuickslotComponent::AssignFirstEmptyFromInventory(int32 ConsumableInvent
 	const int32 EmptyIndex = AssignedItems.IndexOfByKey(nullptr);
 	if (EmptyIndex == INDEX_NONE) return false;
 	if (AssignedItems.Contains(Candidate.Item)) return true;
+	if (!HasOwnerAuthority()) { ServerAssignFirstEmptyFromInventory(ConsumableInventorySlotIndex); return true; }
 	AssignedItems[EmptyIndex] = Candidate.Item; NotifyChanged(); return true;
 }
 bool UAPQuickslotComponent::ClearSlot(int32 QuickslotIndex)
 {
 	if (!AssignedItems.IsValidIndex(QuickslotIndex) || !AssignedItems[QuickslotIndex]) return false;
+	if (!HasOwnerAuthority()) { ServerClearSlot(QuickslotIndex); return true; }
 	AssignedItems[QuickslotIndex] = nullptr; NotifyChanged(); return true;
 }
 bool UAPQuickslotComponent::UseSlot(int32 QuickslotIndex)
@@ -95,6 +134,7 @@ bool UAPQuickslotComponent::UseSlot(int32 QuickslotIndex)
 	if (!Item || IsOnCooldown(Item) || !CanUseItem(Item)) return false;
 	const int32 StackIndex = FindStackToConsume(Item);
 	if (StackIndex == INDEX_NONE) return false;
+	if (!HasOwnerAuthority()) { ServerUseSlot(QuickslotIndex); return true; }
 	const bool bUsed = UseConsumable(Item, StackIndex);
 	NotifyChanged(); return bUsed;
 }
@@ -104,19 +144,23 @@ bool UAPQuickslotComponent::UseConsumableAtInventorySlot(int32 ConsumableInvento
 	const FAPItemSlot ItemSlot = Inventory->GetSlot(EAPItemCategory::Consumable, ConsumableInventorySlotIndex);
 	UAPItemDataAsset* Item = !ItemSlot.IsEmpty() ? ItemSlot.Item : nullptr;
 	if (!Item || IsOnCooldown(Item) || !CanUseItem(Item)) return false;
+	if (!HasOwnerAuthority()) { ServerUseConsumableAtInventorySlot(ConsumableInventorySlotIndex); return true; }
 	const bool bUsed = UseConsumable(Item, ConsumableInventorySlotIndex); NotifyChanged(); return bUsed;
 }
 bool UAPQuickslotComponent::UseConsumable(UAPItemDataAsset* Item, int32 ConsumableInventorySlotIndex)
 {
 	UWorld* World = GetWorld();
 	AAPPlayerState* PlayerState = Cast<AAPPlayerState>(GetOwner());
-	if (!Item || !Inventory || !World || !PlayerState) return false;
+	if (!Item || !Inventory || !World || !PlayerState || !HasOwnerAuthority()) return false;
 	if (!Inventory->RemoveItemAt(EAPItemCategory::Consumable, ConsumableInventorySlotIndex)) return false;
 	const float HealthAmount = Item->GetHealthRestoreAmount();
 	const float ManaAmount = Item->GetManaRestoreAmount();
 	if (HealthAmount > 0.0f) PlayerState->RestoreHealth(HealthAmount);
 	if (ManaAmount > 0.0f) PlayerState->RestoreMana(ManaAmount);
-	CooldownEndTimes.FindOrAdd(GetCooldownGroup(Item)) = World->GetTimeSeconds() + ConsumableCooldownDuration;
+	const FName Group = GetCooldownGroup(Item);
+	CooldownEndTimes.FindOrAdd(Group) = World->GetTimeSeconds() + ConsumableCooldownDuration;
+	// The owning client keeps its own clock for the HUD cooldown sweep (listen-server host already has it).
+	if (const APlayerController* PC = PlayerState->GetPlayerController(); PC && !PC->IsLocalController()) ClientStartCooldown(Group, ConsumableCooldownDuration);
 	return true;
 }
 void UAPQuickslotComponent::RestoreAssignedItems(const TArray<TObjectPtr<UAPItemDataAsset>>& InItems)
@@ -125,4 +169,8 @@ void UAPQuickslotComponent::RestoreAssignedItems(const TArray<TObjectPtr<UAPItem
 	for (int32 Index = 0; Index < FMath::Min(SlotCount, InItems.Num()); ++Index) AssignedItems[Index] = InItems[Index];
 	CooldownEndTimes.Empty(); NotifyChanged();
 }
-void UAPQuickslotComponent::NotifyChanged() { OnQuickslotsChanged.Broadcast(); }
+void UAPQuickslotComponent::NotifyChanged()
+{
+	if (HasOwnerAuthority()) SyncAssignedRefs();
+	OnQuickslotsChanged.Broadcast();
+}

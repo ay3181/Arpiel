@@ -4,7 +4,11 @@
 #include "GameFramework/Character.h"
 #include "APNPCBase.generated.h"
 
-/** Shared base for non-hostile characters; Blueprint children supply UI and quest logic. */
+/**
+ * Shared base for non-hostile characters; Blueprint children supply UI and quest logic.
+ * Conversations are local to each client (several players can talk to the same NPC at once);
+ * server-relevant results (quest talk objectives, shop trades) go through RPCs on the player's controller/state.
+ */
 UCLASS()
 class ARPIEL_API APNPCBase : public ACharacter
 {
@@ -33,6 +37,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
 	FText GetInteractionPrompt() const;
 
+	/** Quest giver / talk-objective id (FAPQuestRow::GiverNpcId, TurnInNpcId, Talk TargetId). */
+	UFUNCTION(BlueprintPure, Category = "NPC|Quest")
+	FName GetNpcId() const { return NpcId.IsNone() ? DialogueId : NpcId; }
+
 	/** Fired by Interact after validation; implement this to open the dialogue UI. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "NPC|Dialogue")
 	void OnConversationStarted(APawn* Player);
@@ -44,6 +52,10 @@ protected:
 	/** Player-facing NPC name, used by dialogue UI. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Identity")
 	FText DisplayName;
+
+	/** Stable id used by quests. Empty = DialogueId. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Quest")
+	FName NpcId;
 
 	/** Dialogue-table/asset key consumed by the project's dialogue UI. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")

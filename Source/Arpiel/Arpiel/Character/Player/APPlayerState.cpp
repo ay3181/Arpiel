@@ -8,7 +8,10 @@
 #include "Arpiel/Item/APInventoryComponent.h"
 #include "Arpiel/Item/APQuickslotComponent.h"
 #include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
+#include "Arpiel/MMO/APQuestComponent.h"
 #include "Arpiel/Item/APItemDataAsset.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/Texture2D.h"
 #include "Arpiel/Item/APItemTableRows.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Engine/DataTable.h"
@@ -28,7 +31,9 @@ AAPPlayerState::AAPPlayerState()
 	Equipment = CreateDefaultSubobject<UAPEquipmentComponent>(TEXT("Equipment"));
 	Quickslots = CreateDefaultSubobject<UAPQuickslotComponent>(TEXT("Quickslots"));
 	SkillQuickslots = CreateDefaultSubobject<UAPSkillQuickslotComponent>(TEXT("SkillQuickslots"));
-
+	Quests = CreateDefaultSubobject<UAPQuestComponent>(TEXT("Quests"));
+	// Health bars / party frames of other players read replicated attributes; update a little more often than the default.
+	SetNetUpdateFrequency(30.0f);
 }
 void AAPPlayerState::BeginPlay()
 {
@@ -36,7 +41,13 @@ void AAPPlayerState::BeginPlay()
 	if (Equipment) Equipment->OnEquipmentChanged.AddUObject(this, &AAPPlayerState::HandleEquipmentChanged);
 	InitializeAbilitySystem(GetPawn());
 }
-void AAPPlayerState::Tick(float DeltaTime) { Super::Tick(DeltaTime); UpdateCombatState(); UpdateTownRegeneration(DeltaTime); UpdateManaRegeneration(DeltaTime); }
+void AAPPlayerState::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	// All stat changes are server authoritative; clients receive them through attribute replication.
+	if (!HasAuthority()) return;
+	UpdateCombatState(); UpdateTownRegeneration(DeltaTime); UpdateManaRegeneration(DeltaTime);
+}
 UAbilitySystemComponent* AAPPlayerState::GetAbilitySystemComponent() const { return AbilitySystemComponent; }
 UAPItemDataAsset* AAPPlayerState::ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow)
 {
@@ -77,14 +88,17 @@ void AAPPlayerState::InitializeAbilitySystem(AActor* AvatarActor)
 	AbilitySystemComponent->InitAbilityActorInfo(this, AvatarActor ? AvatarActor : this);
 	BindAttributeDelegates(); GrantDefaultAbilities();
 	if (HasAuthority() && !bHasRestoredRuntimeState) { ApplyLevelStats(!bLevelStatsInitialized); bLevelStatsInitialized = true; }
-	// A non-seamless map load recreates PlayerState. Restore only after default
-	// level stats have initialized the new AbilitySystemComponent.
-	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>(); GameInstance && GameInstance->HasPendingPlayerState())
+	// Offline/standalone play keeps the original GameInstance snapshot across OpenLevel.
+	// Networked games restore from the server-side save instead (AAPGameMode::PostLogin -> ImportSaveData).
+	if (HasAuthority() && GetNetMode() == NM_Standalone)
 	{
-		GameInstance->RestorePlayerStateIfPending(this);
-		bHasRestoredRuntimeState = true;
+		if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>(); GameInstance && GameInstance->HasPendingPlayerState())
+		{
+			GameInstance->RestorePlayerStateIfPending(this);
+			bHasRestoredRuntimeState = true;
+		}
 	}
-	if (SkillQuickslots) SkillQuickslots->AutoAssignUnlockedSkills();
+	if (HasAuthority() && SkillQuickslots) SkillQuickslots->AutoAssignUnlockedSkills();
 	OnHealthChanged(GetHealth(), GetMaxHealth()); OnManaChanged(GetMana(), GetMaxMana());
 	OnExperienceChanged(FMath::RoundToInt(Attributes->GetExperience()), FMath::RoundToInt(Attributes->GetExperienceToNextLevel()));
 }
@@ -92,12 +106,14 @@ void AAPPlayerState::EnterCombat(AActor* Source) { if (Source) CombatSources.Add
 void AAPPlayerState::ExitCombat(AActor* Source) { if (Source) CombatSources.Remove(Source); UpdateCombatState(); }
 float AAPPlayerState::ReceiveDamage(float RawDamage, int32 AttackerLevel)
 {
+	if (!HasAuthority()) return 0.0f;
 	// Higher-level attackers (hard content) hit harder: same multiplier as the player's penalty, inverted.
 	const float GapMultiplier = AttackerLevel > 0 ? 1.0f / UAPProgressionLibrary::GetLevelGapDamageMultiplier(GetCharacterLevel(), AttackerLevel) : 1.0f;
 	return ApplyDamageWithDefense(RawDamage * GapMultiplier);
 }
 void AAPPlayerState::SetPersistentProgress(int32 InGold, int32 InUnspentStatPoints, int32 InSkillPoints)
 {
+	if (!HasAuthority()) return;
 	Gold = FMath::Max(0, InGold);
 	UnspentStatPoints = FMath::Max(0, InUnspentStatPoints);
 	SkillPoints = FMath::Max(0, InSkillPoints);
@@ -105,8 +121,9 @@ void AAPPlayerState::SetPersistentProgress(int32 InGold, int32 InUnspentStatPoin
 }
 void AAPPlayerState::AddGold(int32 Amount)
 {
+	if (!HasAuthority()) return;
 	const int32 PreviousGold = Gold;
-	Gold = FMath::Max(0, Gold + Amount);
+	Gold = static_cast<int32>(FMath::Clamp(static_cast<int64>(Gold) + Amount, int64(0), static_cast<int64>(MAX_int32)));
 	if (Gold > PreviousGold)
 	{
 		if (AAPGameState* State = GetWorld()->GetGameState<AAPGameState>()) State->RegisterGoldEarned(Gold - PreviousGold);
@@ -120,11 +137,26 @@ void AAPPlayerState::OnRep_Gold()
 void AAPPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(AAPPlayerState, Gold);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, Gold, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, UnspentStatPoints, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, SkillPoints, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, UltimateGauge, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, bSkillUnlocksEnabled, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AAPPlayerState, Friends, COND_OwnerOnly);
+	DOREPLIFETIME(AAPPlayerState, CharacterClass);
+	DOREPLIFETIME(AAPPlayerState, bIsInCombat);
+	DOREPLIFETIME(AAPPlayerState, FamilyName);
+	DOREPLIFETIME(AAPPlayerState, GivenName);
+	DOREPLIFETIME(AAPPlayerState, CharacterRow);
+	DOREPLIFETIME(AAPPlayerState, GuildName);
+	DOREPLIFETIME(AAPPlayerState, GuildRank);
+	DOREPLIFETIME(AAPPlayerState, PartyId);
+	DOREPLIFETIME(AAPPlayerState, bIsPartyLeader);
 }
 void AAPPlayerState::SetCharacterClass(EAPCharacterClass NewClass)
 {
 	if (CharacterClass == NewClass) return;
+	if (!HasAuthority()) { ServerSetCharacterClass(NewClass); return; }
 	CharacterClass = NewClass;
 	// The usable skill list changed: drop other-class skills from the quickslots, then register the new class's unlocked skills.
 	if (SkillQuickslots)
@@ -132,6 +164,7 @@ void AAPPlayerState::SetCharacterClass(EAPCharacterClass NewClass)
 		SkillQuickslots->RemoveUnavailableSkills();
 		SkillQuickslots->AutoAssignUnlockedSkills();
 	}
+	BroadcastProfileChanged();
 }
 int32 AAPPlayerState::GetMaxLevel() const { return GetDefault<UAPProgressionSettings>()->PlayerMaxLevel; }
 int32 AAPPlayerState::GetCharacterLevel() const { return Attributes ? FMath::Max(1, FMath::RoundToInt(Attributes->GetLevel())) : 1; }
@@ -141,16 +174,16 @@ float AAPPlayerState::GetCombatPower() const
 	const float Attack = FMath::Max(Attributes->GetPhysicalAttack(), Attributes->GetMagicAttack());
 	return UAPProgressionLibrary::CalculateCombatPower(Attack, Attributes->GetMaxHealth(), Attributes->GetDefense(), Attributes->GetCriticalChance(), Attributes->GetCriticalDamage());
 }
-void AAPPlayerState::RestoreHealth(float Amount) { if (Amount > 0.0f && !IsDead()) AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetHealthAttribute(), EGameplayModOp::Additive, Amount); }
+void AAPPlayerState::RestoreHealth(float Amount) { if (HasAuthority() && Amount > 0.0f && !IsDead()) AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetHealthAttribute(), EGameplayModOp::Additive, Amount); }
 bool AAPPlayerState::SpendMana(float Amount)
 {
-	if (Amount < 0.0f || IsDead() || Attributes->GetMana() < Amount) return false;
+	if (!HasAuthority() || Amount < 0.0f || IsDead() || Attributes->GetMana() < Amount) return false;
 	AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetManaAttribute(), EGameplayModOp::Additive, -Amount); return true;
 }
-void AAPPlayerState::RestoreMana(float Amount) { if (Amount > 0.0f && !IsDead()) AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetManaAttribute(), EGameplayModOp::Additive, Amount); }
+void AAPPlayerState::RestoreMana(float Amount) { if (HasAuthority() && Amount > 0.0f && !IsDead()) AbilitySystemComponent->ApplyModToAttribute(UAPAttributeSet::GetManaAttribute(), EGameplayModOp::Additive, Amount); }
 void AAPPlayerState::GainExperience(int32 Amount)
 {
-	if (Amount <= 0 || IsDead()) return;
+	if (!HasAuthority() || Amount <= 0 || IsDead()) return;
 	if (FMath::RoundToInt(Attributes->GetLevel()) >= GetMaxLevel()) return;
 	if (AAPGameState* State = GetWorld()->GetGameState<AAPGameState>()) State->RegisterExperienceEarned(Amount);
 	float NewExperience = Attributes->GetExperience() + Amount;
@@ -178,7 +211,8 @@ void AAPPlayerState::LevelUp()
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetLevelAttribute(), Attributes->GetLevel() + 1.0f);
 	ApplyLevelStats(true); // also sets ExperienceToNextLevel from the project EXP curve
 	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), Attributes->GetMaxMana());
-	OnLevelUp(FMath::RoundToInt(Attributes->GetLevel()));
+	// Fires OnLevelUp on the server and every client (level-up VFX / UI for everyone nearby).
+	MulticastLevelUp(FMath::RoundToInt(Attributes->GetLevel()));
 	if (SkillQuickslots) SkillQuickslots->AutoAssignUnlockedSkills();
 }
 float AAPPlayerState::GetDefenseLevelFactor(int32 InLevel) const
@@ -187,7 +221,7 @@ float AAPPlayerState::GetDefenseLevelFactor(int32 InLevel) const
 }
 void AAPPlayerState::ApplyLevelStats(bool bRefillHealth)
 {
-	if (!AbilitySystemComponent || !Attributes) return;
+	if (!AbilitySystemComponent || !Attributes || !HasAuthority()) return;
 	const int32 CurrentLevel = FMath::Clamp(FMath::RoundToInt(Attributes->GetLevel()), 1, GetMaxLevel());
 	float BaseAttack = 0.0f, BaseMaxHealth = 0.0f, BaseDefense = 0.0f, BaseMaxMana = 0.0f;
 	UAPProgressionLibrary::GetPlayerBaseStats(CurrentLevel, BaseAttack, BaseMaxHealth, BaseDefense, BaseMaxMana);
@@ -247,10 +281,11 @@ void AAPPlayerState::ApplyLevelStats(bool bRefillHealth)
 void AAPPlayerState::HandleEquipmentChanged()
 {
 	// Keep the current HP percentage when changing a piece; max stats update immediately.
-	ApplyLevelStats(false);
+	if (HasAuthority()) ApplyLevelStats(false);
 }
 void AAPPlayerState::UpdateTownRegeneration(float DeltaTime)
 {
+	if (!HasAuthority()) return;
 	const AAPGameState* State = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
 	if (!State || State->IsInDungeon() || IsDead() || (GetHealth() >= GetMaxHealth() && GetMana() >= GetMaxMana())) { TownRegenerationElapsed = 0.0f; return; }
 	TownRegenerationElapsed += DeltaTime;
@@ -268,9 +303,9 @@ void AAPPlayerState::UpdateManaRegeneration(float DeltaTime)
 void AAPPlayerState::GetCharacterStatMultipliers(float& OutHealth, float& OutMana, float& OutPhysicalAttack, float& OutMagicAttack, float& OutDefense) const
 {
 	OutHealth = OutMana = OutPhysicalAttack = OutMagicAttack = OutDefense = 1.0f;
-	const UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>();
+	// The replicated character row is per player; the GameInstance selection only describes the local player.
 	FPlayerCharacterDataRow CharacterData;
-	if (!GameInstance || !GameInstance->GetSelectedPlayerCharacterData(CharacterData)) return;
+	if (!GetCharacterData(CharacterData)) return;
 	float Attack = 0.0f, MaxHealth = 0.0f, Defense = 0.0f, MaxMana = 0.0f;
 	UAPProgressionLibrary::GetPlayerBaseStats(1, Attack, MaxHealth, Defense, MaxMana);
 	auto Ratio = [](float CharacterValue, float CurveValue) { return CurveValue > 0.0f ? FMath::Max(0.0f, CharacterValue) / CurveValue : 1.0f; };
@@ -327,7 +362,7 @@ bool AAPPlayerState::CanUseSkill(FName SkillId) const
 }
 void AAPPlayerState::SetSkillUnlocksEnabled(const bool bEnabled)
 {
-	if (bSkillUnlocksEnabled == bEnabled) return;
+	if (bSkillUnlocksEnabled == bEnabled || !HasAuthority()) return;
 	bSkillUnlocksEnabled = bEnabled;
 	if (!bSkillUnlocksEnabled && SkillQuickslots)
 	{
@@ -368,11 +403,11 @@ TArray<FName> AAPPlayerState::GetSkillIdsForClass(EAPCharacterClass InClass) con
 }
 void AAPPlayerState::AddUltimateGauge(float Amount)
 {
-	if (Amount > 0.0f) UltimateGauge = FMath::Clamp(UltimateGauge + Amount, 0.0f, UltimateGaugeMaximum);
+	if (HasAuthority() && Amount > 0.0f) UltimateGauge = FMath::Clamp(UltimateGauge + Amount, 0.0f, UltimateGaugeMaximum);
 }
 bool AAPPlayerState::TryCommitSkill(FName SkillId)
 {
-	if (!CanUseSkill(SkillId)) return false;
+	if (!HasAuthority() || !CanUseSkill(SkillId)) return false;
 	const FAPSkillDataRow* Skill = FindSkill(SkillId);
 	const bool bUltimate = Skill && Skill->bIsUltimate;
 	const float ManaCost = bUltimate ? 0.0f : GetSkillManaCost(SkillId);
@@ -382,12 +417,13 @@ bool AAPPlayerState::TryCommitSkill(FName SkillId)
 	SkillCooldownEndTimes.Add(SkillId, GetWorld()->GetTimeSeconds() + CooldownSeconds);
 	SkillCooldownDurations.Add(SkillId, CooldownSeconds);
 	OnSkillCommitted(SkillId, CooldownSeconds, ManaCost);
+	if (const APlayerController* PC = GetPlayerController(); PC && !PC->IsLocalController()) ClientSkillCommitted(SkillId, CooldownSeconds, ManaCost);
 	return true;
 }
 void AAPPlayerState::RefundSkill(FName SkillId, float ManaRefundRatio, float CooldownRatio)
 {
 	const FAPSkillDataRow* Skill = FindSkill(SkillId);
-	if (!Skill || !GetWorld()) return;
+	if (!Skill || !GetWorld() || !HasAuthority()) return;
 	if (!Skill->bIsUltimate && ManaRefundRatio > 0.0f) RestoreMana(GetSkillManaCost(SkillId) * FMath::Clamp(ManaRefundRatio, 0.0f, 1.0f));
 	float* EndTime = SkillCooldownEndTimes.Find(SkillId);
 	float* Duration = SkillCooldownDurations.Find(SkillId);
@@ -396,6 +432,8 @@ void AAPPlayerState::RefundSkill(FName SkillId, float ManaRefundRatio, float Coo
 		const float CooldownStartTime = *EndTime - *Duration;
 		*Duration *= FMath::Clamp(CooldownRatio, 0.0f, 1.0f);
 		*EndTime = CooldownStartTime + *Duration;
+		if (const APlayerController* PC = GetPlayerController(); PC && !PC->IsLocalController())
+			ClientSetSkillCooldown(SkillId, FMath::Max(0.0f, *EndTime - GetWorld()->GetTimeSeconds()), *Duration);
 	}
 }
 float AAPPlayerState::RollSkillHitDamage(FName SkillId, bool& bOutCritical, float HitScale) const
@@ -410,7 +448,7 @@ float AAPPlayerState::RollSkillHitDamage(FName SkillId, bool& bOutCritical, floa
 float AAPPlayerState::ApplySkillHit(FName SkillId, AActor* Target, bool& bOutCritical, float HitScale)
 {
 	bOutCritical = false;
-	if (!Target || IsDead()) return 0.0f;
+	if (!HasAuthority() || !Target || IsDead()) return 0.0f;
 	const float RawDamage = RollSkillHitDamage(SkillId, bOutCritical, HitScale);
 	if (RawDamage <= 0.0f) return 0.0f;
 	// The controller is passed as instigator so enemies credit EXP to this player on kill.
@@ -457,3 +495,207 @@ void AAPPlayerState::BindAttributeDelegates()
 void AAPPlayerState::HandleHealthChanged(const FOnAttributeChangeData&) { OnHealthChanged(GetHealth(), GetMaxHealth()); if (!bWasDead && IsDead()) { bWasDead = true; OnPlayerDied(); } else if (!IsDead()) bWasDead = false; }
 void AAPPlayerState::HandleManaChanged(const FOnAttributeChangeData&) { OnManaChanged(GetMana(), GetMaxMana()); }
 void AAPPlayerState::HandleExperienceChanged(const FOnAttributeChangeData&) { OnExperienceChanged(FMath::RoundToInt(Attributes->GetExperience()), FMath::RoundToInt(Attributes->GetExperienceToNextLevel())); }
+
+// ------------------------------------------------------------------ Networking / MMO
+
+void AAPPlayerState::OnRep_CharacterClass()
+{
+	BroadcastProfileChanged();
+	if (SkillQuickslots) SkillQuickslots->OnSkillQuickslotsChanged.Broadcast();
+}
+void AAPPlayerState::OnRep_Profile() { BroadcastProfileChanged(); }
+void AAPPlayerState::BroadcastProfileChanged()
+{
+	OnProfileChanged.Broadcast();
+	OnProfileUpdated();
+}
+void AAPPlayerState::ServerSetCharacterClass_Implementation(EAPCharacterClass NewClass) { SetCharacterClass(NewClass); }
+void AAPPlayerState::MulticastLevelUp_Implementation(int32 NewLevel) { OnLevelUp(NewLevel); }
+
+void AAPPlayerState::ClientSkillCommitted_Implementation(FName SkillId, float CooldownSeconds, float ManaSpent)
+{
+	if (!GetWorld()) return;
+	SkillCooldownEndTimes.Add(SkillId, GetWorld()->GetTimeSeconds() + CooldownSeconds);
+	SkillCooldownDurations.Add(SkillId, CooldownSeconds);
+	OnSkillCommitted(SkillId, CooldownSeconds, ManaSpent);
+}
+void AAPPlayerState::ClientSetSkillCooldown_Implementation(FName SkillId, float RemainingSeconds, float DurationSeconds)
+{
+	if (!GetWorld()) return;
+	SkillCooldownEndTimes.Add(SkillId, GetWorld()->GetTimeSeconds() + RemainingSeconds);
+	SkillCooldownDurations.Add(SkillId, DurationSeconds);
+}
+
+FString AAPPlayerState::GetCharacterName() const
+{
+	if (FamilyName.IsEmpty() && GivenName.IsEmpty()) return GetPlayerName();
+	return FString::Printf(TEXT("%s %s"), *FamilyName, *GivenName).TrimStartAndEnd();
+}
+FText AAPPlayerState::GetCharacterNameText() const { return FText::FromString(GetCharacterName()); }
+FText AAPPlayerState::GetGuildNameText() const
+{
+	return GuildName.IsEmpty() ? NSLOCTEXT("Guild", "NoGuild", "무소속") : FText::FromString(GuildName);
+}
+bool AAPPlayerState::IsPartyMemberOf(const AAPPlayerState* Other) const
+{
+	if (!Other) return false;
+	return Other == this || (PartyId != 0 && Other->PartyId == PartyId);
+}
+bool AAPPlayerState::GetCharacterData(FPlayerCharacterDataRow& OutCharacterData) const
+{
+	if (const FPlayerCharacterDataRow* Row = CharacterRow.GetRow<FPlayerCharacterDataRow>(TEXT("AAPPlayerState::GetCharacterData")))
+	{
+		OutCharacterData = *Row;
+		return true;
+	}
+	// Standalone / not yet replicated: the local selection.
+	if (const UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>(); GameInstance && (GetNetMode() == NM_Standalone))
+	{
+		return GameInstance->GetSelectedPlayerCharacterData(OutCharacterData);
+	}
+	return false;
+}
+UTexture2D* AAPPlayerState::GetPortrait() const
+{
+	FPlayerCharacterDataRow CharacterData;
+	return GetCharacterData(CharacterData) ? CharacterData.Portrait.LoadSynchronous() : nullptr;
+}
+void AAPPlayerState::SetProfile(const FString& InFamilyName, const FString& InGivenName, const FDataTableRowHandle& InCharacterRow)
+{
+	if (!HasAuthority()) return;
+	FamilyName = InFamilyName.Left(16).TrimStartAndEnd();
+	GivenName = InGivenName.Left(16).TrimStartAndEnd();
+	if (InCharacterRow.DataTable && !InCharacterRow.RowName.IsNone()) CharacterRow = InCharacterRow;
+	SetPlayerName(GetCharacterName());
+	FPlayerCharacterDataRow CharacterData;
+	if (GetCharacterData(CharacterData) && CharacterData.CharacterClass != EAPCharacterClass::None && CharacterClass == EAPCharacterClass::None)
+	{
+		SetCharacterClass(CharacterData.CharacterClass);
+	}
+	// Character identity changes the stat ratios.
+	ApplyLevelStats(!bLevelStatsInitialized);
+	bLevelStatsInitialized = true;
+	BroadcastProfileChanged();
+	ForceNetUpdate();
+}
+void AAPPlayerState::SetGuild(const FString& InGuildName, EAPGuildRank InRank)
+{
+	if (!HasAuthority()) return;
+	GuildName = InGuildName;
+	GuildRank = InGuildName.IsEmpty() ? EAPGuildRank::None : InRank;
+	BroadcastProfileChanged();
+	ForceNetUpdate();
+}
+void AAPPlayerState::SetParty(int32 InPartyId, bool bInIsLeader)
+{
+	if (!HasAuthority()) return;
+	PartyId = InPartyId;
+	bIsPartyLeader = InPartyId != 0 && bInIsLeader;
+	BroadcastProfileChanged();
+	ForceNetUpdate();
+}
+void AAPPlayerState::SetFriends(const TArray<FString>& InFriends)
+{
+	if (!HasAuthority()) return;
+	Friends = InFriends;
+	BroadcastProfileChanged();
+}
+
+void AAPPlayerState::Revive(float HealthPercent)
+{
+	if (!HasAuthority() || !AbilitySystemComponent || !Attributes) return;
+	const float Ratio = FMath::Clamp(HealthPercent, 0.01f, 1.0f);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, Attributes->GetMaxHealth() * Ratio));
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), Attributes->GetMaxMana() * Ratio);
+	bWasDead = false;
+	CombatSources.Reset();
+	UpdateCombatState();
+}
+
+void AAPPlayerState::ExportSaveData(FAPPlayerSaveData& OutData) const
+{
+	OutData.AccountId = AccountId;
+	OutData.FamilyName = FamilyName;
+	OutData.GivenName = GivenName;
+	OutData.CharacterRow = CharacterRow;
+	OutData.CharacterClass = CharacterClass;
+	if (Attributes)
+	{
+		OutData.Level = Attributes->GetLevel();
+		OutData.Experience = Attributes->GetExperience();
+		OutData.HealthRatio = Attributes->GetMaxHealth() > 0.0f ? FMath::Clamp(Attributes->GetHealth() / Attributes->GetMaxHealth(), 0.0f, 1.0f) : 1.0f;
+		OutData.ManaRatio = Attributes->GetMaxMana() > 0.0f ? FMath::Clamp(Attributes->GetMana() / Attributes->GetMaxMana(), 0.0f, 1.0f) : 1.0f;
+	}
+	// Logging out dead must not keep the character dead forever.
+	if (OutData.HealthRatio <= 0.0f) OutData.HealthRatio = 0.3f;
+	OutData.Gold = Gold;
+	OutData.UnspentStatPoints = UnspentStatPoints;
+	OutData.SkillPoints = SkillPoints;
+	OutData.UltimateGauge = UltimateGauge;
+
+	auto StripPointers = [](TArray<FAPItemSlot>& Slots) { for (FAPItemSlot& Slot : Slots) { Slot.SyncRef(); Slot.Item = nullptr; } };
+	if (Inventory)
+	{
+		Inventory->GetAllSlots(OutData.EquipmentInventory, OutData.ConsumableInventory, OutData.MaterialInventory, OutData.GrowthInventory, OutData.QuestInventory, OutData.MiscellaneousInventory);
+		for (TArray<FAPItemSlot>* Slots : {&OutData.EquipmentInventory, &OutData.ConsumableInventory, &OutData.MaterialInventory, &OutData.GrowthInventory, &OutData.QuestInventory, &OutData.MiscellaneousInventory}) StripPointers(*Slots);
+	}
+	if (Equipment)
+	{
+		Equipment->GetAllEquippedItems(OutData.Weapon, OutData.Head, OutData.UpperBody, OutData.LowerBody, OutData.Shoes, OutData.Accessories);
+		for (FAPItemSlot* Slot : {&OutData.Weapon, &OutData.Head, &OutData.UpperBody, &OutData.LowerBody, &OutData.Shoes}) { Slot->SyncRef(); Slot->Item = nullptr; }
+		StripPointers(OutData.Accessories);
+	}
+	if (Quickslots) Quickslots->GetAssignedItemRefs(OutData.QuickslotItems);
+	if (SkillQuickslots) SkillQuickslots->GetAssignedSkills(OutData.SkillQuickslotSkills, OutData.UltimateSkill);
+	if (Quests) Quests->ExportProgress(OutData.ActiveQuests, OutData.CompletedQuests);
+	OutData.Friends = Friends;
+	if (const APawn* Pawn = GetPawn(); Pawn && !IsDead())
+	{
+		OutData.LastMapName = GetWorld() ? GetWorld()->GetMapName() : FString();
+		OutData.LastLocation = Pawn->GetActorLocation();
+		OutData.bHasLastLocation = true;
+	}
+}
+
+void AAPPlayerState::ImportSaveData(const FAPPlayerSaveData& InData)
+{
+	if (!HasAuthority() || !AbilitySystemComponent || !Attributes) return;
+	if (!InData.FamilyName.IsEmpty() || !InData.GivenName.IsEmpty())
+	{
+		FamilyName = InData.FamilyName;
+		GivenName = InData.GivenName;
+		SetPlayerName(GetCharacterName());
+	}
+	if (InData.CharacterRow.DataTable && !InData.CharacterRow.RowName.IsNone()) CharacterRow = InData.CharacterRow;
+	CharacterClass = InData.CharacterClass;
+	Gold = FMath::Max(0, InData.Gold);
+	UnspentStatPoints = FMath::Max(0, InData.UnspentStatPoints);
+	SkillPoints = FMath::Max(0, InData.SkillPoints);
+	UltimateGauge = FMath::Clamp(InData.UltimateGauge, 0.0f, UltimateGaugeMaximum);
+
+	// Items first: equipment stats feed ApplyLevelStats.
+	if (Inventory) Inventory->RestoreAllSlots(InData.EquipmentInventory, InData.ConsumableInventory, InData.MaterialInventory, InData.GrowthInventory, InData.QuestInventory, InData.MiscellaneousInventory);
+	if (Equipment) Equipment->RestoreAllEquippedItems(InData.Weapon, InData.Head, InData.UpperBody, InData.LowerBody, InData.Shoes, InData.Accessories);
+
+	// Stats are always recomputed from level + gear (never trust stale saved stat values), then current HP/MP by ratio.
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetLevelAttribute(), FMath::Clamp(InData.Level, 1.0f, static_cast<float>(GetMaxLevel())));
+	ApplyLevelStats(true);
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetExperienceAttribute(), FMath::Max(0.0f, InData.Experience));
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, Attributes->GetMaxHealth() * FMath::Clamp(InData.HealthRatio, 0.01f, 1.0f)));
+	AbilitySystemComponent->SetNumericAttributeBase(UAPAttributeSet::GetManaAttribute(), Attributes->GetMaxMana() * FMath::Clamp(InData.ManaRatio, 0.0f, 1.0f));
+	bLevelStatsInitialized = true;
+	bHasRestoredRuntimeState = true;
+	bWasDead = false;
+
+	if (Quickslots) Quickslots->RestoreAssignedItemRefs(InData.QuickslotItems);
+	if (SkillQuickslots)
+	{
+		SkillQuickslots->RestoreAssignedSkills(InData.SkillQuickslotSkills, InData.UltimateSkill);
+		SkillQuickslots->AutoAssignUnlockedSkills();
+	}
+	if (Quests) Quests->ImportProgress(InData.ActiveQuests, InData.CompletedQuests);
+	Friends = InData.Friends;
+	OnGoldChanged.Broadcast(Gold);
+	BroadcastProfileChanged();
+	ForceNetUpdate();
+}

@@ -116,3 +116,28 @@ void UAPMinimapWidget::AddActorMarker(AActor* Actor, UTexture2D* Texture, FVecto
 	Marker.Actor = Actor;
 	Marker.Widget = MarkerWidget;
 }
+
+void UAPMinimapWidget::SyncDynamicMarkers(const TArray<AActor*>& EnemyActors, const TArray<AActor*>& PlayerActors)
+{
+	if (!MarkerCanvas)
+	{
+		return;
+	}
+
+	// Drop markers whose actor is gone.
+	for (int32 Index = ActorMarkers.Num() - 1; Index >= 0; --Index)
+	{
+		if (!ActorMarkers[Index].Actor.IsValid())
+		{
+			if (UImage* Widget = ActorMarkers[Index].Widget.Get()) Widget->RemoveFromParent();
+			ActorMarkers.RemoveAtSwap(Index);
+		}
+	}
+
+	auto IsTracked = [this](const AActor* Actor)
+	{
+		return ActorMarkers.ContainsByPredicate([Actor](const FActorMarker& Marker) { return Marker.Actor.Get() == Actor; });
+	};
+	for (AActor* Actor : EnemyActors) if (!IsTracked(Actor)) AddActorMarker(Actor, EnemyMarkerImage, EnemyMarkerSize);
+	for (AActor* Actor : PlayerActors) if (!IsTracked(Actor)) AddActorMarker(Actor, PlayerMarkerImage, PlayerMarkerSize);
+}

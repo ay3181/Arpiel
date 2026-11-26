@@ -80,12 +80,17 @@ protected:
 	int32 GetTotalJumps() const { return TotalJumps; }
 
 	virtual void OnSkillStarted() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 private:
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> FrogMeshComponent;
 
 	int32 TotalJumps = 1;
+
+	/** Jumps the server could pay for (extra mana), sent to clients with the cast. */
+	UPROPERTY(Replicated)
+	int32 ReplicatedTotalJumps = 1;
 	int32 JumpIndex = 0;
 
 	bool bInAir = false;

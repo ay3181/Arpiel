@@ -19,8 +19,16 @@ class ARPIEL_API AAPSkillActor : public AActor
 public:
 	AAPSkillActor();
 
-	/** Called once by the controller right after the skill was committed (mana/cooldown already spent). */
-	void InitSkill(FName InSkillId, AAPPlayerState* InCaster, const FVector& InTargetLocation);
+	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/**
+	 * Server: called once by the controller right after the skill was committed (mana/cooldown already spent).
+	 * The cast info replicates; every client then runs the same skill logic locally for visuals,
+	 * while damage, pulls, mana and refunds only happen on the server (see HasAuthority checks).
+	 * InTargetActor: enemy under the caster's cursor (homing skills), may be null.
+	 */
+	void InitSkill(FName InSkillId, AAPPlayerState* InCaster, const FVector& InTargetLocation, AActor* InTargetActor = nullptr);
 
 	/**
 	 * Draws the aiming preview for one frame while the player is choosing where to cast.
@@ -43,8 +51,24 @@ public:
 	static FVector GetCastDirection2D(const APawn* CasterPawn, const FVector& InTargetLocation);
 
 protected:
-	/** Override in C++ children to start the skill. SkillId / SkillData / Caster / TargetLocation are valid here. */
+	/** Override in C++ children to start the skill. SkillId / SkillData / Caster / TargetLocation are valid here. Runs on server and clients. */
 	virtual void OnSkillStarted() {}
+
+	/**
+	 * False: clients do not run OnSkillStarted/Tick logic, they only follow the server (replicated movement)
+	 * and call OnSkillStartedCosmetic. Use for skills whose decisions are random/target dependent.
+	 */
+	virtual bool SimulatesOnClients() const { return true; }
+	/** Client-only setup for non-simulating skills (meshes etc.). */
+	virtual void OnSkillStartedCosmetic() {}
+
+	/** True on clients running a visual copy of the skill. */
+	bool IsCosmeticCopy() const { return !HasAuthority(); }
+	/** Random numbers that match on the server and every client (seeded from the replicated cast info). */
+	FRandomStream RandomStream;
+	/** Enemy that was under the caster's cursor when the skill was cast (may be null). */
+	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Skill")
+	TObjectPtr<AActor> TargetActor;
 
 	/** Blueprint hook fired right after OnSkillStarted (sounds, cast VFX...). */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Skill")
@@ -74,15 +98,31 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Skill|Debug")
 	bool bDrawDebug = true;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Skill")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_CastInfo, Category = "Skill")
 	FName SkillId;
 
 	/** Ground point under the mouse at cast time (already clamped to the skill's Range). */
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Skill")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "Skill")
 	FVector TargetLocation = FVector::ZeroVector;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Skill")
 	FAPSkillDataRow SkillData;
 
 	TWeakObjectPtr<AAPPlayerState> Caster;
+
+private:
+	UPROPERTY(ReplicatedUsing = OnRep_CastInfo)
+	TObjectPtr<AAPPlayerState> ReplicatedCaster;
+
+	UPROPERTY(Replicated)
+	int32 RandomSeed = 0;
+
+	bool bSkillStarted = false;
+	bool bLocalBeginPlayDone = false;
+
+	UFUNCTION()
+	void OnRep_CastInfo();
+	/** Client: starts the local copy once SkillId and the caster are both known. */
+	void TryStartFromReplication();
+	void StartSkill();
 };

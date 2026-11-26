@@ -28,13 +28,19 @@ UAPMinimapCaptureComponent::UAPMinimapCaptureComponent()
 void UAPMinimapCaptureComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	InitializeForLocalPlayer();
+}
 
+void UAPMinimapCaptureComponent::InitializeForLocalPlayer()
+{
 	APawn* OwnerPawn = Cast<APawn>(GetOwner());
-	if (!OwnerPawn || !OwnerPawn->IsLocallyControlled())
+	if (!OwnerPawn || !OwnerPawn->IsLocallyControlled() || MinimapWidget)
 	{
 		return;
 	}
 
+	bCaptureEveryFrame = true;
+	SetComponentTickEnabled(true);
 	HideActorComponents(OwnerPawn);
 	UpdateCaptureRotation();
 
@@ -68,6 +74,12 @@ void UAPMinimapCaptureComponent::TickComponent(float DeltaTime, ELevelTick TickT
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	UpdateCaptureRotation();
+	MarkerSyncElapsed += DeltaTime;
+	if (MinimapWidget && MarkerSyncElapsed >= 1.0f)
+	{
+		MarkerSyncElapsed = 0.0f;
+		SyncDynamicMarkers();
+	}
 	if (MinimapWidget)
 	{
 		MinimapWidget->RefreshActorMarkers(GetOwner()->GetActorLocation(), GetOwner()->GetActorForwardVector(), GetRightVector(), GetUpVector(), OrthoWidth);
@@ -107,4 +119,27 @@ void UAPMinimapCaptureComponent::UpdateCaptureRotation()
 
 	const float CaptureYaw = bRotateMapWithOwner ? OwnerActor->GetActorRotation().Yaw : 0.0f;
 	SetWorldRotation(FRotator(-90.0f, CaptureYaw, 0.0f));
+}
+
+void UAPMinimapCaptureComponent::SyncDynamicMarkers()
+{
+	UWorld* World = GetWorld();
+	if (!World || !MinimapWidget)
+	{
+		return;
+	}
+
+	TArray<AActor*> Enemies;
+	for (TActorIterator<AEnemyBase> It(World); It; ++It)
+	{
+		if (!It->IsDead()) Enemies.Add(*It);
+	}
+
+	TArray<AActor*> Players;
+	for (TActorIterator<APawn> It(World); It; ++It)
+	{
+		if (*It != GetOwner() && It->GetPlayerState() && !Cast<AEnemyBase>(*It)) Players.Add(*It);
+	}
+
+	MinimapWidget->SyncDynamicMarkers(Enemies, Players);
 }

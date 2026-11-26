@@ -94,6 +94,23 @@ public:
 
 	FOnPlayerProfileChanged OnPlayerProfileChanged;
 
+	// ---- Online ----
+	/** Login id sent to servers (save key). Defaults to "<machine>_<user>"; set it from a login screen. */
+	UFUNCTION(BlueprintPure, Category = "Online") FString GetAccountId() const;
+	UFUNCTION(BlueprintCallable, Category = "Online") void SetAccountId(const FString& InAccountId);
+	/** Row name of the selected character (sent to the server on join). */
+	UFUNCTION(BlueprintPure, Category = "Online") FName GetSelectedCharacterRowName() const { return SelectedPlayerCharacterData.RowName; }
+	/** Character DataTable the server resolves "Char=" options against. */
+	UDataTable* GetCharacterTable() const;
+	/** "?Account=..?Family=..?Given=..?Char=.." built from this profile. */
+	UFUNCTION(BlueprintPure, Category = "Online") FString BuildLoginOptions() const;
+	/** Opens MapName as a listen server (other players can join this PC). */
+	UFUNCTION(BlueprintCallable, Category = "Online") void HostListenServer(FName MapName);
+	/** Connects to "ip[:port]" (default port 7777) with this profile. */
+	UFUNCTION(BlueprintCallable, Category = "Online") void JoinServer(const FString& Address);
+	/** Leaves the current server and opens MapName offline (e.g. title screen). */
+	UFUNCTION(BlueprintCallable, Category = "Online") void ReturnToOfflineMap(FName MapName);
+
 	/** Replaces {PlayerFamilyName}, {PlayerGivenName}, {PlayerFullName}, and legacy {UserName} in dialogue text. */
 	static FText FormatPlayerNameTokens(const UObject* WorldContextObject, const FText& TemplateText);
 
@@ -115,6 +132,7 @@ private:
 	UPROPERTY(Transient) FString PlayerFamilyName = TEXT("타마데");
 	UPROPERTY(Transient) FString PlayerGivenName = TEXT("치유");
 	UPROPERTY(Transient) FString PlayerGuildName = TEXT("무소속");
+	UPROPERTY(Transient) FString AccountId;
 	/** Used until character creation selects a row at runtime. */
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Character") FDataTableRowHandle DefaultPlayerCharacterData;
 	UPROPERTY(Transient) FDataTableRowHandle SelectedPlayerCharacterData;

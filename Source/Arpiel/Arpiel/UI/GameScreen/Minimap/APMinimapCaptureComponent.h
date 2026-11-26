@@ -22,6 +22,9 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
+	/** Creates the minimap UI once the owning pawn is locally controlled. Safe to call repeatedly (network possession can arrive after BeginPlay). */
+	void InitializeForLocalPlayer();
+
 	/** The WBP_Minimap class, derived from UAPMinimapWidget. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|UI")
 	TSubclassOf<UAPMinimapWidget> MinimapWidgetClass;
@@ -39,6 +42,8 @@ public:
 	TObjectPtr<UAPMinimapWidget> MinimapWidget;
 
 private:
+	void SyncDynamicMarkers();
+	float MarkerSyncElapsed = 0.0f;
 	void UpdateCaptureRotation();
 	void InitializePlacedActorMarkers();
 };

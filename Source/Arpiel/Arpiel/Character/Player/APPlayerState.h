@@ -5,6 +5,8 @@
 #include "GameFramework/PlayerState.h"
 #include "Arpiel/Gameplay/APProgression.h"
 #include "Arpiel/Gameplay/APSkillData.h"
+#include "Arpiel/Character/Player/PlayerCharacterData.h"
+#include "Arpiel/MMO/APSaveTypes.h"
 #include "APPlayerState.generated.h"
 
 class AActor;
@@ -16,6 +18,8 @@ class UAPInventoryComponent;
 class UAPEquipmentComponent;
 class UAPQuickslotComponent;
 class UAPSkillQuickslotComponent;
+class UAPQuestComponent;
+class UTexture2D;
 struct FOnAttributeChangeData;
 
 UCLASS()
@@ -24,6 +28,8 @@ class ARPIEL_API AAPPlayerState : public APlayerState, public IAbilitySystemInte
 	GENERATED_BODY()
 public:
 	DECLARE_MULTICAST_DELEGATE_OneParam(FOnGoldChanged, int32 /* NewGold */);
+	/** Name, character, class, guild or party changed (fires on every machine). */
+	DECLARE_MULTICAST_DELEGATE(FOnPlayerProfileChanged);
 	AAPPlayerState();
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
@@ -38,6 +44,51 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RPG|Equipment") UAPEquipmentComponent* GetEquipment() const { return Equipment; }
 	UFUNCTION(BlueprintPure, Category = "RPG|Quickslot") UAPQuickslotComponent* GetQuickslots() const { return Quickslots; }
 	UFUNCTION(BlueprintPure, Category = "RPG|Skill") UAPSkillQuickslotComponent* GetSkillQuickslots() const { return SkillQuickslots; }
+	UFUNCTION(BlueprintPure, Category = "RPG|Quest") UAPQuestComponent* GetQuests() const { return Quests; }
+
+	// ---- Online profile (replicated to everyone) ----
+	UFUNCTION(BlueprintPure, Category = "Player|Profile") FText GetFamilyNameText() const { return FText::FromString(FamilyName); }
+	UFUNCTION(BlueprintPure, Category = "Player|Profile") FText GetGivenNameText() const { return FText::FromString(GivenName); }
+	/** "Family Given" - also mirrored into APlayerState::PlayerName. */
+	UFUNCTION(BlueprintPure, Category = "Player|Profile") FText GetCharacterNameText() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Profile") FString GetCharacterName() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Guild") FText GetGuildNameText() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Guild") FString GetGuildName() const { return GuildName; }
+	UFUNCTION(BlueprintPure, Category = "Player|Guild") bool IsInGuild() const { return !GuildName.IsEmpty(); }
+	UFUNCTION(BlueprintPure, Category = "Player|Guild") EAPGuildRank GetGuildRank() const { return GuildRank; }
+	UFUNCTION(BlueprintPure, Category = "Player|Party") int32 GetPartyId() const { return PartyId; }
+	UFUNCTION(BlueprintPure, Category = "Player|Party") bool IsInParty() const { return PartyId != 0; }
+	UFUNCTION(BlueprintPure, Category = "Player|Party") bool IsPartyLeader() const { return PartyId != 0 && bIsPartyLeader; }
+	/** True when both are in the same party (a player is always "in party" with themselves). */
+	UFUNCTION(BlueprintPure, Category = "Player|Party") bool IsPartyMemberOf(const AAPPlayerState* Other) const;
+	UFUNCTION(BlueprintPure, Category = "Player|Character") FDataTableRowHandle GetCharacterRow() const { return CharacterRow; }
+	UFUNCTION(BlueprintPure, Category = "Player|Character") bool GetCharacterData(FPlayerCharacterDataRow& OutCharacterData) const;
+	UFUNCTION(BlueprintPure, Category = "Player|Character") UTexture2D* GetPortrait() const;
+	UFUNCTION(BlueprintPure, Category = "Player|Friends") TArray<FString> GetFriends() const { return Friends; }
+
+	/** Server: login account used as the save key (never replicated). */
+	const FString& GetAccountId() const { return AccountId; }
+	void SetAccountId(const FString& InAccountId) { AccountId = InAccountId; }
+	/** Server: names + selected character row (from login options or the host's GameInstance). */
+	void SetProfile(const FString& InFamilyName, const FString& InGivenName, const FDataTableRowHandle& InCharacterRow);
+	/** Server: guild membership mirror (the guild subsystem is the source of truth). */
+	void SetGuild(const FString& InGuildName, EAPGuildRank InRank);
+	/** Server: party membership mirror (the party subsystem is the source of truth). */
+	void SetParty(int32 InPartyId, bool bInIsLeader);
+	/** Server: friends list (character names). */
+	void SetFriends(const TArray<FString>& InFriends);
+	FOnPlayerProfileChanged OnProfileChanged;
+	UFUNCTION(BlueprintImplementableEvent, Category = "Player|Profile") void OnProfileUpdated();
+
+	// ---- Persistence (server) ----
+	void ExportSaveData(FAPPlayerSaveData& OutData) const;
+	void ImportSaveData(const FAPPlayerSaveData& InData);
+	/** True once ImportSaveData ran for this PlayerState (prevents level defaults from overwriting it). */
+	bool HasLoadedSaveData() const { return bHasRestoredRuntimeState; }
+
+	// ---- Death ----
+	/** Server: brings a dead player back with HealthPercent (0-1) of max health and mana. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "RPG|Health") void Revive(float HealthPercent = 0.3f);
 	UFUNCTION(BlueprintPure, Category = "Combat") bool IsInCombat() const { return bIsInCombat; }
 	UFUNCTION(BlueprintCallable, Category = "Combat") void EnterCombat(AActor* CombatSource);
 	UFUNCTION(BlueprintCallable, Category = "Combat") void ExitCombat(AActor* CombatSource);
@@ -120,6 +171,11 @@ public:
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "RPG|Skill") void OnSkillCommitted(FName SkillId, float CooldownSeconds, float ManaSpent);
 
+	/** Server -> owning client: mirror a committed cast so the HUD cooldown sweep / aiming checks work locally. */
+	UFUNCTION(Client, Reliable) void ClientSkillCommitted(FName SkillId, float CooldownSeconds, float ManaSpent);
+	/** Server -> owning client: cooldown changed after a refund. */
+	UFUNCTION(Client, Reliable) void ClientSetSkillCooldown(FName SkillId, float RemainingSeconds, float DurationSeconds);
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "RPG|Health") void OnHealthChanged(float NewHealth, float NewMaxHealth);
 	UFUNCTION(BlueprintImplementableEvent, Category = "RPG|Mana") void OnManaChanged(float NewMana, float NewMaxMana);
 	UFUNCTION(BlueprintImplementableEvent, Category = "RPG|Experience") void OnExperienceChanged(int32 NewExperience, int32 RequiredExperience);
@@ -136,16 +192,17 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Equipment") TObjectPtr<UAPEquipmentComponent> Equipment;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Quickslot") TObjectPtr<UAPQuickslotComponent> Quickslots;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Skill") TObjectPtr<UAPSkillQuickslotComponent> SkillQuickslots;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RPG|Quest") TObjectPtr<UAPQuestComponent> Quests;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "GAS") TArray<TSubclassOf<UGameplayAbility>> DefaultAbilities;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Town", meta = (ClampMin = "0.0")) float TownRegenerationPercentPerSecond = 0.1f;
 
 	/** Persistent currencies/progression. Inventory and equipment will use separate components later. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Gold, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 Gold = 0;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 UnspentStatPoints = 0;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 SkillPoints = 0;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 UnspentStatPoints = 0;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "RPG|Progression", meta = (ClampMin = "0")) int32 SkillPoints = 0;
 
 	/** Player class. None = not chosen yet (every weapon allowed). Set per character Blueprint or via SetCharacterClass. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "RPG|Class") EAPCharacterClass CharacterClass = EAPCharacterClass::None;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_CharacterClass, Category = "RPG|Class") EAPCharacterClass CharacterClass = EAPCharacterClass::None;
 
 	/** Mana regenerated per second in dungeons, as a fraction of MaxMana including equipment (0.015 = 1.5%/s). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Stats", meta = (ClampMin = "0.0")) float ManaRegenPercentPerSecond = 0.015f;
@@ -153,13 +210,25 @@ protected:
 	/** DataTable using FAPSkillDataRow. Row name = skill ID. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill") TObjectPtr<UDataTable> SkillDataTable;
 	/** Normal maps leave this enabled. The tutorial controller disables it until its skill lesson completes. */
-	bool bSkillUnlocksEnabled = true;
+	UPROPERTY(Replicated) bool bSkillUnlocksEnabled = true;
 	/** Filled by defeating monsters. Ultimate rows consume this instead of MP. */
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "0.0", ClampMax = "100.0")) float UltimateGauge = 0.0f;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "RPG|Skill", meta = (ClampMin = "0.0", ClampMax = "100.0")) float UltimateGauge = 0.0f;
+
+	// ---- Replicated profile ----
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Profile") FString FamilyName;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Profile") FString GivenName;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Character") FDataTableRowHandle CharacterRow;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Guild") FString GuildName;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Guild") EAPGuildRank GuildRank = EAPGuildRank::None;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Party") int32 PartyId = 0;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Party") bool bIsPartyLeader = false;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Profile, Category = "Player|Friends") TArray<FString> Friends;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill", meta = (ClampMin = "1.0")) float UltimateGaugeMaximum = 100.0f;
 
 private:
-	bool bIsInCombat = false;
+	UPROPERTY(Replicated) bool bIsInCombat = false;
+	/** Server only. Login account / save key. */
+	FString AccountId;
 	bool bDefaultAbilitiesGranted = false;
 	bool bWasDead = false;
 	bool bLevelStatsInitialized = false;
@@ -190,4 +259,9 @@ private:
 	void HandleExperienceChanged(const FOnAttributeChangeData& ChangeData);
 	void HandleEquipmentChanged();
 	UFUNCTION() void OnRep_Gold();
+	UFUNCTION() void OnRep_CharacterClass();
+	UFUNCTION() void OnRep_Profile();
+	void BroadcastProfileChanged();
+	UFUNCTION(Server, Reliable) void ServerSetCharacterClass(EAPCharacterClass NewClass);
+	UFUNCTION(NetMulticast, Reliable) void MulticastLevelUp(int32 NewLevel);
 };

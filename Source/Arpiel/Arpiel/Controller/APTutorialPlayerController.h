@@ -38,6 +38,8 @@ protected:
 	virtual void UseUltimateSkill(const FInputActionValue& Value) override;
 	virtual void BeginSkillAiming(FName SkillId) override;
 
+	UFUNCTION(Server, Reliable) void ServerSetTutorialSkillsUnlocked(bool bUnlocked);
+
 	/** Removes the normal game's initial skill registrations until the tutorial unlock event occurs. */
 	void ClearTutorialSkillQuickslots();
 

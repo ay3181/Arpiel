@@ -21,8 +21,21 @@ void AAPTutorialPlayerController::SetTutorialBasicAttackUnlocked(const bool bUnl
 	bBasicAttackUnlocked = bUnlocked;
 }
 
+void AAPTutorialPlayerController::ServerSetTutorialSkillsUnlocked_Implementation(bool bUnlocked)
+{
+	SetTutorialSkillsUnlocked(bUnlocked);
+}
+
 void AAPTutorialPlayerController::SetTutorialSkillsUnlocked(const bool bUnlocked)
 {
+	// Skill unlock state and quickslots are server authoritative.
+	if (!HasAuthority())
+	{
+		bSkillsUnlocked = bUnlocked;
+		if (!bUnlocked) CancelSkillAiming();
+		ServerSetTutorialSkillsUnlocked(bUnlocked);
+		return;
+	}
 	bSkillsUnlocked = bUnlocked;
 	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
 	{
@@ -52,6 +65,10 @@ void AAPTutorialPlayerController::SetTutorialSkillsUnlocked(const bool bUnlocked
 void AAPTutorialPlayerController::BeginPlayingState()
 {
 	Super::BeginPlayingState();
+	if (!HasAuthority())
+	{
+		return; // the server applies the tutorial lock for this player
+	}
 	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
 	{
 		APState->SetSkillUnlocksEnabled(bSkillsUnlocked);

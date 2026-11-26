@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Arpiel/Item/APItemTypes.h"
 #include "APQuickslotComponent.generated.h"
 
 class UAPInventoryComponent;
@@ -20,6 +21,7 @@ class ARPIEL_API UAPQuickslotComponent : public UActorComponent
 public:
 	UAPQuickslotComponent();
 	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	static constexpr int32 SlotCount = 4;
 	DECLARE_MULTICAST_DELEGATE(FOnQuickslotsChanged);
@@ -46,11 +48,26 @@ public:
 	/** Used by map-transition persistence. Cooldowns intentionally do not persist. */
 	void GetAssignedItems(TArray<TObjectPtr<UAPItemDataAsset>>& OutItems) const { OutItems = AssignedItems; }
 	void RestoreAssignedItems(const TArray<TObjectPtr<UAPItemDataAsset>>& InItems);
+	/** Save-file friendly variants. */
+	void GetAssignedItemRefs(TArray<FAPItemRef>& OutRefs) const { OutRefs = AssignedItemRefs; }
+	void RestoreAssignedItemRefs(const TArray<FAPItemRef>& InRefs);
 
 private:
 	UPROPERTY() TObjectPtr<UAPInventoryComponent> Inventory;
+	/** Resolved locally on every machine from AssignedItemRefs. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Quickslot", meta = (AllowPrivateAccess = "true")) TArray<TObjectPtr<UAPItemDataAsset>> AssignedItems;
+	/** Replicated (owner only) identity of AssignedItems. */
+	UPROPERTY(ReplicatedUsing = OnRep_AssignedItemRefs) TArray<FAPItemRef> AssignedItemRefs;
+	/** Server: authoritative. Owning client: mirrored through ClientStartCooldown for the HUD. */
 	TMap<FName, float> CooldownEndTimes;
+	bool HasOwnerAuthority() const;
+	void SyncAssignedRefs();
+	UFUNCTION() void OnRep_AssignedItemRefs();
+	UFUNCTION(Server, Reliable) void ServerAssignFirstEmptyFromInventory(int32 ConsumableInventorySlotIndex);
+	UFUNCTION(Server, Reliable) void ServerClearSlot(int32 QuickslotIndex);
+	UFUNCTION(Server, Reliable) void ServerUseSlot(int32 QuickslotIndex);
+	UFUNCTION(Server, Reliable) void ServerUseConsumableAtInventorySlot(int32 ConsumableInventorySlotIndex);
+	UFUNCTION(Client, Reliable) void ClientStartCooldown(FName CooldownGroup, float Duration);
 	static constexpr float ConsumableCooldownDuration = 5.0f;
 	FName GetCooldownGroup(const UAPItemDataAsset* Item) const;
 	bool IsOnCooldown(const UAPItemDataAsset* Item) const;

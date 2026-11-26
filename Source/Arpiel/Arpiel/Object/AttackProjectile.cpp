@@ -7,6 +7,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
 
 AAttackProjectile::AAttackProjectile()
 {
@@ -46,6 +47,23 @@ AAttackProjectile::AAttackProjectile()
 	ProjectileMovement->SetAutoActivate(false);
 
 	InitialLifeSpan = ProjectileLifeSpan;
+
+	bReplicates = true;
+	SetReplicateMovement(false);
+}
+
+void AAttackProjectile::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AAttackProjectile, ReplicatedLaunchDirection, COND_InitialOnly);
+}
+
+void AAttackProjectile::OnRep_LaunchDirection()
+{
+	if (!bHasLaunched && !ReplicatedLaunchDirection.IsNearlyZero())
+	{
+		StartFlight(ReplicatedLaunchDirection);
+	}
 }
 
 void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float InDamage, bool bInIsCritical)
@@ -60,6 +78,12 @@ void AAttackProjectile::LaunchInDirection(const FVector& WorldDirection, float I
 
 	Damage = InDamage;
 	bIsCritical = bInIsCritical;
+	ReplicatedLaunchDirection = Direction;
+	StartFlight(Direction);
+}
+
+void AAttackProjectile::StartFlight(const FVector& Direction)
+{
 	bHasLaunched = true;
 
 	// Projectile collision responses alone are not enough when the owner's
@@ -155,6 +179,16 @@ void AAttackProjectile::HandleImpact(
 	}
 
 	bHasImpacted = true;
+
+	if (!HasAuthority())
+	{
+		// Cosmetic copy: show the impact and vanish; the server's copy deals the damage and is destroyed.
+		OnProjectileImpact(HitActor, ImpactLocation, ImpactNormal);
+		ProjectileMovement->StopMovementImmediately();
+		SetActorHiddenInGame(true);
+		SetActorEnableCollision(false);
+		return;
+	}
 
 	if (HitActor && Damage > 0.0f)
 	{

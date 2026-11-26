@@ -28,6 +28,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Projectile")
 	void LaunchInDirection(const FVector& WorldDirection, float InDamage, bool bInIsCritical = false);
 
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 protected:
 	/** Vertical hit volume. Its size is driven by the values below in Blueprint children. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile|Collision")
@@ -63,6 +65,18 @@ protected:
 private:
 	bool bHasImpacted = false;
 	bool bHasLaunched = false;
+
+	/**
+	 * Server sets this once; clients start an identical local flight from it (smooth, no movement replication).
+	 * Damage is applied only on the server; clients merely play the impact effect.
+	 */
+	UPROPERTY(ReplicatedUsing = OnRep_LaunchDirection)
+	FVector_NetQuantizeNormal ReplicatedLaunchDirection;
+
+	UFUNCTION()
+	void OnRep_LaunchDirection();
+
+	void StartFlight(const FVector& Direction);
 
 	UFUNCTION()
 	void HandleCollisionHit(

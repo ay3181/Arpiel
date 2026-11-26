@@ -11,8 +11,9 @@ class USceneComponent;
 class UStaticMeshComponent;
 
 /**
- * A locally opened chest. It deliberately does not replicate: every player
- * gets an independent chest state and can claim its own randomized reward.
+ * Per-player chest. The actor does not replicate (it must be placed in the level so it is net-addressable):
+ * every player sees their own copy, the server remembers which accounts already opened it and rolls
+ * an independent reward for each of them (AAPPlayerController::ServerInteractWorldObject).
  */
 UCLASS(Blueprintable)
 class ARPIEL_API AAPTreasureChest : public AActor
@@ -22,9 +23,15 @@ class ARPIEL_API AAPTreasureChest : public AActor
 public:
 	AAPTreasureChest();
 
-	/** Attempts to give the clicking player a random reward and hide this local chest. */
+	/** Standalone/offline convenience: server-side grant + local hide in one call. */
 	UFUNCTION(BlueprintCallable, Category = "Chest|Interaction")
 	bool Interact(APawn* Player);
+
+	/** Server: rolls and grants this player's reward once per account. */
+	bool InteractServer(class AAPPlayerState* PlayerState, TArray<FDataTableRowHandle>& OutGrantedItems, bool& bOutAlreadyOpened);
+
+	/** Opener's machine: hides this copy and fires OnChestOpened when items were granted. */
+	void ApplyOpenedLocally(APawn* Player, const TArray<FDataTableRowHandle>& GrantedItems);
 
 	UFUNCTION(BlueprintPure, Category = "Chest|Interaction")
 	bool CanInteract(const APawn* Player) const;
@@ -63,8 +70,10 @@ protected:
 	bool bAllowDuplicateItems = false;
 
 private:
-	/** Runtime-only and intentionally local to this world/player. */
+	/** Local copy state (this machine's player). */
 	bool bOpened = false;
+	/** Server: accounts that already looted this chest during this map session. */
+	TSet<FString> OpenedAccounts;
 
 	bool RollRewards(TArray<FDataTableRowHandle>& OutItems) const;
 };

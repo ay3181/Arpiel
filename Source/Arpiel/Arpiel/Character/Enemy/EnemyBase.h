@@ -3,12 +3,36 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Arpiel/Gameplay/APProgression.h"
+#include "Engine/DataTable.h"
 #include "EnemyBase.generated.h"
 
 class UAnimMontage;
 class UAPEnemyNameplateComponent;
 class UAPDamageNumberComponent;
 class UCapsuleComponent;
+class AAPLootDrop;
+class AAPPlayerState;
+
+/** One possible drop. Rolled independently when the enemy dies. */
+USTRUCT(BlueprintType)
+struct ARPIEL_API FAPLootEntry
+{
+	GENERATED_BODY()
+
+	/** Consumable / equipment DataTable row. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot")
+	FDataTableRowHandle ItemRow;
+
+	/** 0..1 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DropChance = 0.1f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1"))
+	int32 MinCount = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loot", meta = (ClampMin = "1"))
+	int32 MaxCount = 1;
+};
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnEnemyHealthChanged, float /* NewHealth */, float /* NewMaxHealth */);
 
@@ -23,6 +47,14 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Quest "Kill" objectives match this id (or an actor tag). */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Quest")
+	FName GetEnemyId() const { return EnemyId; }
+
+	/** Spawner: sets the level before BeginPlay (stats are computed in BeginPlay). */
+	void SetInitialLevel(int32 NewLevel) { EnemyLevel = NewLevel; }
 
 	/** Query-only combat target. This can be larger than the movement capsule without affecting navigation or blocking. */
 	UFUNCTION(BlueprintPure, Category = "Enemy|Collision")
@@ -121,6 +153,26 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats")
 	FText EnemyDisplayName;
 
+	/** Stable id for quests ("Slime", "Wolf"...). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Quest")
+	FName EnemyId;
+
+	/** Independent drop rolls on death. Items appear in a loot bag owned by the killer's party for a while. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards")
+	TArray<FAPLootEntry> LootTable;
+
+	/** Loot bag Blueprint. Empty = Project Settings > Arpiel MMO > Default Loot Drop Class. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards")
+	TSubclassOf<AAPLootDrop> LootDropClass;
+
+	/** Drop gold in the loot bag instead of adding it directly to the killers. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards")
+	bool bDropGoldAsLoot = false;
+
+	/** Leash: give up and go home when the target is this far from home (0 = DetectionRange * 3). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|AI", meta = (ClampMin = "0.0"))
+	float LeashRange = 0.0f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|UI")
 	TObjectPtr<UAPEnemyNameplateComponent> EnemyNameplateComponent;
 
@@ -130,7 +182,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats")
 	EAPEnemyRank EnemyRank = EAPEnemyRank::Normal;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats", meta = (ClampMin = "1", ClampMax = "70", UIMin = "1", UIMax = "70"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Enemy|Stats", meta = (ClampMin = "1", ClampMax = "70", UIMin = "1", UIMax = "70"))
 	int32 EnemyLevel = 1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats", meta = (EditCondition = "bUseRankStats"))
@@ -151,7 +203,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Rewards", meta = (ClampMin = "0.0", EditCondition = "bUseRankStats"))
 	float ExperienceMultiplier = 1.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats", meta = (ClampMin = "1.0", EditCondition = "!bUseRankStats"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Health, Category = "Enemy|Stats", meta = (ClampMin = "1.0", EditCondition = "!bUseRankStats"))
 	float MaxHealth = 100.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|Stats", meta = (ClampMin = "0.0", EditCondition = "!bUseRankStats"))
@@ -179,19 +231,19 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy|State", meta = (ClampMin = "0.0"))
 	float DeathDestroyDelay = 5.0f;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Enemy|Stats")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Health, Category = "Enemy|Stats")
 	float CurrentHealth = 100.0f;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Enemy|State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "Enemy|State")
 	bool bIsAttacking = false;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Enemy|State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "Enemy|State")
 	bool bIsHitReacting = false;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Enemy|State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "Enemy|State")
 	bool bIsUsingSkill = false;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Enemy|State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_IsDead, Category = "Enemy|State")
 	bool bIsDead = false;
 
 	bool bBasicAttackDamageApplied = false;
@@ -247,17 +299,33 @@ protected:
 private:
 	FOnEnemyHealthChanged EnemyHealthChangedDelegate;
 
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, Replicated)
 	TObjectPtr<APawn> CurrentTarget;
 
 	FVector HomeLocation = FVector::ZeroVector;
+	UPROPERTY(Replicated)
 	bool bIsReturningHome = false;
+
+	/** Server: accumulated threat per attacker. The highest valid entry is the target. */
+	TMap<TWeakObjectPtr<APawn>, float> ThreatTable;
 
 	float DecisionElapsed = 0.0f;
 	float NextAttackTime = 0.0f;
 	float HitReactionEndTime = 0.0f;
 	float SkillStateEndTime = 0.0f;
 	int32 BasicAttacksSinceLastSkill = 0;
+
+	UFUNCTION() void OnRep_Health();
+	UFUNCTION() void OnRep_IsDead();
+	UFUNCTION(NetMulticast, Unreliable) void MulticastBasicAttack(APawn* Target);
+	UFUNCTION(NetMulticast, Reliable) void MulticastSkillUsed(APawn* Target);
+	UFUNCTION(NetMulticast, Unreliable) void MulticastHitReaction();
+	void PlayHitReactionMontage();
+	void ApplyDeathPresentation(AController* Killer);
+	void AddThreat(APawn* Attacker, float Amount);
+	APawn* SelectTarget();
+	APawn* FindNearestPlayerPawn(float MaxDistance) const;
+	void SpawnLoot(AAPPlayerState* LootOwner);
 
 	void UpdateAI();
 	void Die(AController* Killer);

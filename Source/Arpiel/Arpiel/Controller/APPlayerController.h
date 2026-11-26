@@ -2,6 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "Engine/DataTable.h"
+#include "Arpiel/Item/APItemTypes.h"
+#include "Arpiel/MMO/APSocialComponent.h"
+#include "Arpiel/MMO/APTradeComponent.h"
 #include "APPlayerController.generated.h"
 
 class AActor;
@@ -12,6 +16,18 @@ class UAPUserWidget;
 class UAPInventoryWidget;
 class UAPSkillBookWidget;
 class UAPDungeonResultWidget;
+class UAPChatComponent;
+class UAPSocialComponent;
+class UAPTradeComponent;
+class UAPChatWidget;
+class UAPRespawnWidget;
+class UAPTradeWidget;
+class UAPShopWidget;
+class UAPInvitePopupWidget;
+class AAPShopNPC;
+class AAPTreasureChest;
+class AAPLootDrop;
+class APNPCBase;
 struct FInputActionValue;
 
 /** Owns click-to-move and mouse camera controls for the local player. */
@@ -63,11 +79,44 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "UI|Dungeon Result")
 	UAPDungeonResultWidget* OpenDungeonResult();
 
+	// ---------------------------------------------------------------- MMO components
+	UFUNCTION(BlueprintPure, Category = "MMO") UAPChatComponent* GetChat() const { return ChatComponent; }
+	UFUNCTION(BlueprintPure, Category = "MMO") UAPSocialComponent* GetSocial() const { return SocialComponent; }
+	UFUNCTION(BlueprintPure, Category = "MMO") UAPTradeComponent* GetTrade() const { return TradeComponent; }
+
+	// ---------------------------------------------------------------- MMO windows (WBPs assigned in BP_PlayerController)
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void TogglePartyWindow();
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void ToggleGuildWindow();
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void ToggleFriendsWindow();
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void ToggleQuestLog();
+	/** Puts keyboard focus into the chat input (Enter key). */
+	UFUNCTION(BlueprintCallable, Category = "UI|MMO") void FocusChat();
+	UFUNCTION(BlueprintCallable, Category = "UI|MMO") void OpenShop(AAPShopNPC* Shop);
+	UFUNCTION(BlueprintPure, Category = "UI|MMO") UAPChatWidget* GetChatWidget() const { return ChatWidget; }
+
+	/** Console shortcut: "Chat /p hello", "Chat /invite 이름" ... */
+	UFUNCTION(Exec) void Chat(const FString& Line);
+
+	// ---------------------------------------------------------------- Server requests
+	UFUNCTION(Server, Reliable) void ServerBuyFromShop(AAPShopNPC* Shop, int32 EntryIndex, int32 Count);
+	UFUNCTION(Server, Reliable) void ServerSellToShop(AAPShopNPC* Shop, EAPItemCategory Category, int32 SlotIndex, int32 Count);
+	/** Dungeon result "Return to town" in online games. */
+	UFUNCTION(Server, Reliable) void ServerRequestReturnToTown(FName TownLevelName);
+	/** Destination authored on the server's result widget class. */
+	FName GetConfiguredTownLevelName() const;
+	/** Respawn widget "revive now" button (respawns at the closest respawn point immediately). */
+	UFUNCTION(Server, Reliable, BlueprintCallable, Category = "MMO|Respawn") void ServerRequestRespawn();
+
+	// ---------------------------------------------------------------- Server -> client notifications
+	UFUNCTION(Client, Reliable) void ClientOnPlayerDied(float RespawnDelay);
+	UFUNCTION(Client, Reliable) void ClientOnPlayerRespawned();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void BeginPlayingState() override;
 	virtual void SetupInputComponent() override;
 	virtual void PlayerTick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Creates the town or dungeon game-screen widget for the current map. */
 	UFUNCTION(BlueprintCallable, Category = "UI")
@@ -181,6 +230,59 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Combat", meta = (ClampMin = "0.0"))
 	float BasicAttackCooldown = 0.45f;
+
+	// ---------------------------------------------------------------- MMO
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<UAPChatComponent> ChatComponent;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<UAPSocialComponent> SocialComponent;
+	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<UAPTradeComponent> TradeComponent;
+
+	/** Optional keys for the MMO windows (add them to PlayerMappingContext). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> ChatFocusAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> PartyWindowAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> GuildWindowAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> FriendsWindowAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> QuestLogAction;
+
+	/** Persistent chat box (child of UAPChatWidget), created with the game screen. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPChatWidget> ChatWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") int32 ChatZOrder = 5;
+	UPROPERTY(Transient) TObjectPtr<UAPChatWidget> ChatWidget;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> PartyWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> GuildWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> FriendsWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> QuestLogWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") int32 MMOWindowZOrder = 23;
+	/** Shown while dead (child of UAPRespawnWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPRespawnWidget> RespawnWidgetClass;
+	UPROPERTY(Transient) TObjectPtr<UAPRespawnWidget> RespawnWidget;
+	/** Opened automatically when a trade starts (child of UAPTradeWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPTradeWidget> TradeWidgetClass;
+	UPROPERTY(Transient) TObjectPtr<UAPTradeWidget> TradeWidget;
+	/** Fallback shop window when the shop NPC has none assigned. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPShopWidget> DefaultShopWidgetClass;
+	UPROPERTY(Transient) TObjectPtr<UAPShopWidget> ShopWidget;
+	/** Party/guild/trade invite popup (child of UAPInvitePopupWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPInvitePopupWidget> InvitePopupWidgetClass;
+	UPROPERTY(Transient) TObjectPtr<UAPInvitePopupWidget> InvitePopupWidget;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") int32 PopupZOrder = 40;
+
+	UFUNCTION() void HandleInviteReceived(EAPInviteType InviteType, const FString& InviterName, const FString& Context);
+	UFUNCTION() void HandleTradeUpdated(const FAPTradeView& View);
+	void ToggleMMOWindow(TSubclassOf<UAPUserWidget> WidgetClass);
+	void FocusChatInput(const FInputActionValue& Value);
+	void TogglePartyWindowInput(const FInputActionValue& Value);
+	void ToggleGuildWindowInput(const FInputActionValue& Value);
+	void ToggleFriendsWindowInput(const FInputActionValue& Value);
+	void ToggleQuestLogInput(const FInputActionValue& Value);
+
+	UFUNCTION(Server, Reliable) void ServerCastSkill(FName SkillId, FVector_NetQuantize Center, AActor* TargetActor);
+	UFUNCTION(Server, Reliable) void ServerInteractWorldObject(AActor* Target);
+	UFUNCTION(Server, Reliable) void ServerDebugRefillMana();
+	UFUNCTION(Client, Reliable) void ClientChestOpened(AAPTreasureChest* Chest, const TArray<FDataTableRowHandle>& GrantedItems);
+	/** Server: commits and runs a skill at Center (authoritative version of DebugSkill). */
+	void CastSkillAuthoritative(FName SkillId, FVector Center, AActor* TargetActor);
+	/** Server: right-click interaction with chests / loot / portals. */
+	void InteractWorldObjectAuthoritative(AActor* Target);
 
 	float NextBasicAttackTime = 0.0f;
 

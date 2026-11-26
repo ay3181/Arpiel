@@ -8,6 +8,12 @@
 #include "Arpiel/Object/AttackProjectile.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Arpiel/UI/GameScreen/Minimap/APMinimapCaptureComponent.h"
+#include "Arpiel/MMO/UI/APPlayerNameplateComponent.h"
+#include "Arpiel/Core/APGameMode.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Net/UnrealNetwork.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Animation/AnimInstance.h"
@@ -44,6 +50,93 @@ APlayerCharacter::APlayerCharacter()
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false;
 	FollowCamera->SetFieldOfView(QuarterViewFOV);
+
+	PlayerNameplateComponent = CreateDefaultSubobject<UAPPlayerNameplateComponent>(TEXT("PlayerNameplate"));
+	PlayerNameplateComponent->SetupAttachment(GetRootComponent());
+	PlayerNameplateComponent->SetRelativeLocation(FVector(0.0f, 0.0f, 120.0f));
+
+	bReplicates = true;
+	SetReplicateMovement(true);
+	// Montages/notifies must keep ticking on a dedicated server (no rendering there).
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+}
+
+void APlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	// The owner predicts its own swing/input state; everyone else receives it.
+	DOREPLIFETIME_CONDITION(APlayerCharacter, bIsBasicAttackInputHeld, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(APlayerCharacter, BasicAttackSerial, COND_SkipOwner);
+	DOREPLIFETIME(APlayerCharacter, bIsHitReacting);
+	DOREPLIFETIME(APlayerCharacter, bIsDead);
+	DOREPLIFETIME(APlayerCharacter, bIsStunned);
+}
+
+void APlayerCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	// Only the local player's pawn renders the minimap capture.
+	if (MinimapCaptureComponent && !IsLocallyControlled())
+	{
+		MinimapCaptureComponent->bCaptureEveryFrame = false;
+		MinimapCaptureComponent->SetComponentTickEnabled(false);
+	}
+	HandleProfileChanged();
+}
+
+void APlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>(); APPlayerState && ProfileChangedHandle.IsValid())
+	{
+		APPlayerState->OnProfileChanged.Remove(ProfileChangedHandle);
+	}
+	ProfileChangedHandle.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+void APlayerCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	// Possession reached the owning client: BeginPlay may have run before the controller arrived.
+	if (MinimapCaptureComponent)
+	{
+		MinimapCaptureComponent->InitializeForLocalPlayer();
+	}
+}
+
+void APlayerCharacter::HandleProfileChanged()
+{
+	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	if (!APPlayerState) return;
+	if (!ProfileChangedHandle.IsValid())
+	{
+		ProfileChangedHandle = APPlayerState->OnProfileChanged.AddUObject(this, &APlayerCharacter::ApplyCharacterAppearance);
+	}
+	ApplyCharacterAppearance();
+	if (PlayerNameplateComponent) PlayerNameplateComponent->SetPlayerState(APPlayerState);
+}
+
+void APlayerCharacter::ApplyCharacterAppearance()
+{
+	const AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	FPlayerCharacterDataRow CharacterData;
+	if (!APPlayerState || !GetMesh() || !APPlayerState->GetCharacterData(CharacterData) || !CharacterData.SkeletalMesh)
+	{
+		return; // keep whatever the character Blueprint already uses
+	}
+	if (AppliedSkeletalMesh.Get() == CharacterData.SkeletalMesh && GetMesh()->GetSkeletalMeshAsset() == CharacterData.SkeletalMesh)
+	{
+		return;
+	}
+	AppliedSkeletalMesh = CharacterData.SkeletalMesh;
+	if (GetMesh()->GetSkeletalMeshAsset() != CharacterData.SkeletalMesh)
+	{
+		GetMesh()->SetSkeletalMeshAsset(CharacterData.SkeletalMesh);
+	}
+	if (CharacterData.AnimationBlueprint && GetMesh()->GetAnimClass() != CharacterData.AnimationBlueprint)
+	{
+		GetMesh()->SetAnimInstanceClass(CharacterData.AnimationBlueprint);
+	}
 }
 
 bool APlayerCharacter::CanMove() const
@@ -65,8 +158,14 @@ void APlayerCharacter::Tick(float DeltaTime)
 		}
 	}
 	UpdateActionStates();
-	UpdateAttackFacing(DeltaTime);
-	UpdateCamera(DeltaTime);
+	if (IsLocallyControlled() || HasAuthority())
+	{
+		UpdateAttackFacing(DeltaTime);
+	}
+	if (IsLocallyControlled())
+	{
+		UpdateCamera(DeltaTime);
+	}
 }
 
 void APlayerCharacter::PossessedBy(AController* NewController)
@@ -75,6 +174,12 @@ void APlayerCharacter::PossessedBy(AController* NewController)
 	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>())
 	{
 		APPlayerState->InitializeAbilitySystem(this);
+	}
+	HandleProfileChanged();
+	// Listen-server host / standalone: the local pawn is possessed on this machine.
+	if (IsLocallyControlled() && MinimapCaptureComponent)
+	{
+		MinimapCaptureComponent->InitializeForLocalPlayer();
 	}
 }
 
@@ -85,11 +190,12 @@ void APlayerCharacter::OnRep_PlayerState()
 	{
 		APPlayerState->InitializeAbilitySystem(this);
 	}
+	HandleProfileChanged();
 }
 
 float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (bIsDead || bIsInvulnerable)
+	if (!HasAuthority() || bIsDead || bIsInvulnerable)
 	{
 		return 0.0f;
 	}
@@ -112,12 +218,7 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 		DamageNumberComponent->ShowDamage(FinalDamage);
 		if (APPlayerState->IsDead())
 		{
-			bIsDead = true;
-			bIsAttacking = false;
-			bIsHitReacting = false;
-			bCanMove = false;
-			bCanAttack = false;
-			GetCharacterMovement()->StopMovementImmediately();
+			HandleDeath();
 		}
 		else if (bIsSkillDamage && FinalDamage > 0.0f)
 		{
@@ -132,7 +233,7 @@ float APlayerCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Damag
 				HitReactionEndTime = CurrentTime + HitReactionDuration;
 				StunEndTime = CurrentTime + SkillHitStunDuration;
 				StunImmunityEndTime = StunEndTime + SkillStunImmunityDuration;
-				OnSkillHitReacted(FinalDamage);
+				MulticastSkillHitReacted(FinalDamage);
 			}
 		}
 		return FinalDamage;
@@ -208,6 +309,15 @@ void APlayerCharacter::BeginBasicAttack(AActor* Target)
 		FaceAimLocation(0.0f, true);
 	}
 
+	PlayBasicAttackPresentation(Target);
+}
+
+void APlayerCharacter::PlayBasicAttackPresentation(AActor* Target)
+{
+	if (GetNetMode() == NM_DedicatedServer && !BasicAttackMontage)
+	{
+		return;
+	}
 	// Do not restart the montage for every hit. Its Loop section maintains the
 	// raised attack pose; only releasing the input transitions it to End.
 	if (BasicAttackMontage)
@@ -229,9 +339,138 @@ void APlayerCharacter::BeginBasicAttack(AActor* Target)
 	}
 }
 
+void APlayerCharacter::RequestBasicAttack(AActor* Target, const FVector& AimLocation, bool bKeepHorizontal)
+{
+	if (!CanAttack())
+	{
+		return;
+	}
+	SetAttackAimLocation(AimLocation);
+	if (HasAuthority())
+	{
+		LastServerBasicAttackTime = GetWorld()->GetTimeSeconds();
+		BeginBasicAttack(Target);
+		FireBasicAttackProjectile(AimLocation, bKeepHorizontal);
+		MulticastBasicAttack(Target, AimLocation);
+		return;
+	}
+	// Owning client: animate immediately, the server spawns the (replicated) projectile.
+	BeginBasicAttack(Target);
+	ServerBasicAttack(Target, AimLocation, bKeepHorizontal);
+}
+
+void APlayerCharacter::ServerBasicAttack_Implementation(AActor* Target, FVector_NetQuantize AimLocation, bool bKeepHorizontal)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!CanAttack() || Now - LastServerBasicAttackTime < ServerBasicAttackInterval * ServerAttackRateTolerance)
+	{
+		return; // too fast (speed hack / packet burst) or not allowed right now
+	}
+	// Reject targets/aim points far outside the attack range.
+	if (FVector::DistSquared2D(GetActorLocation(), AimLocation) > FMath::Square(BasicAttackRange + 500.0f) && Target)
+	{
+		Target = nullptr;
+	}
+	LastServerBasicAttackTime = Now;
+	SetAttackAimLocation(AimLocation);
+	BeginBasicAttack(Target);
+	FireBasicAttackProjectile(AimLocation, bKeepHorizontal);
+	MulticastBasicAttack(Target, AimLocation);
+}
+
+void APlayerCharacter::MulticastBasicAttack_Implementation(AActor* Target, FVector_NetQuantize AimLocation)
+{
+	// The server and the owning client already played it.
+	if (HasAuthority() || IsLocallyControlled())
+	{
+		return;
+	}
+	CurrentTarget = Target;
+	SetAttackAimLocation(AimLocation);
+	bIsAttacking = true;
+	AttackStateEndTime = GetWorld()->GetTimeSeconds() + AttackStateDuration;
+	FaceAimLocation(0.0f, true);
+	PlayBasicAttackPresentation(Target);
+}
+
+void APlayerCharacter::MulticastSkillHitReacted_Implementation(float Damage)
+{
+	OnSkillHitReacted(Damage);
+}
+
+void APlayerCharacter::HandleDeath()
+{
+	if (bIsDead) return;
+	bIsDead = true;
+	bIsAttacking = false;
+	bIsHitReacting = false;
+	bIsStunned = false;
+	bCanMove = false;
+	bCanAttack = false;
+	bIsBasicAttackInputHeld = false;
+	GetCharacterMovement()->StopMovementImmediately();
+	if (AController* OwningController = GetController()) OwningController->StopMovement();
+	OnCharacterDied();
+	if (HasAuthority())
+	{
+		if (AAPGameMode* GameMode = GetWorld()->GetAuthGameMode<AAPGameMode>())
+		{
+			GameMode->NotifyPlayerDied(GetController());
+		}
+		ForceNetUpdate();
+	}
+}
+
+void APlayerCharacter::ReviveInPlace()
+{
+	if (!HasAuthority() || !bIsDead) return;
+	bIsDead = false;
+	bIsStunned = false;
+	bCanMove = true;
+	bCanAttack = true;
+	OnCharacterRevived();
+	ForceNetUpdate();
+}
+
+void APlayerCharacter::OnRep_IsDead()
+{
+	if (bIsDead)
+	{
+		bIsDead = false; // let HandleDeath run its one-time logic
+		HandleDeath();
+	}
+	else
+	{
+		bCanMove = !bIsStunned && !bIsKnockedDown && !bIsCasting;
+		bCanAttack = bCanMove;
+		OnCharacterRevived();
+	}
+}
+
+void APlayerCharacter::OnRep_IsStunned()
+{
+	bCanMove = !bIsDead && !bIsStunned && !bIsKnockedDown && !bIsCasting;
+	bCanAttack = bCanMove;
+	if (bIsStunned)
+	{
+		if (AController* OwningController = GetController()) OwningController->StopMovement();
+		GetCharacterMovement()->StopMovementImmediately();
+	}
+}
+
+void APlayerCharacter::OnRep_BasicAttackInputHeld()
+{
+	if (!bIsBasicAttackInputHeld) EndBasicAttackMontageLoop();
+}
+
+void APlayerCharacter::ServerSetBasicAttackInputHeld_Implementation(bool bHeld)
+{
+	SetBasicAttackInputHeld(bHeld);
+}
+
 void APlayerCharacter::FireBasicAttackProjectile(const FVector& AimLocation, bool bKeepHorizontal)
 {
-	if (!BasicAttackProjectileClass || !GetWorld())
+	if (!BasicAttackProjectileClass || !GetWorld() || !HasAuthority())
 	{
 		return;
 	}
@@ -279,22 +518,34 @@ void APlayerCharacter::FireBasicAttackProjectile(const FVector& AimLocation, boo
 
 void APlayerCharacter::SetBasicAttackInputHeld(bool bNewBasicAttackInputHeld)
 {
-	if (bIsBasicAttackInputHeld && !bNewBasicAttackInputHeld && BasicAttackMontage)
+	if (bIsBasicAttackInputHeld && !bNewBasicAttackInputHeld)
 	{
-		if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance(); AnimInstance && AnimInstance->Montage_IsPlaying(BasicAttackMontage))
-		{
-			// The first section may still be named Default in an artist-authored
-			// montage, so transition from whatever section is active right now.
-			const FName CurrentSection = AnimInstance->Montage_GetCurrentSection(BasicAttackMontage);
-			if (!CurrentSection.IsNone())
-			{
-				AnimInstance->Montage_SetNextSection(CurrentSection, BasicAttackEndSection, BasicAttackMontage);
-				bBasicAttackMontageEnding = true;
-			}
-		}
+		EndBasicAttackMontageLoop();
 	}
 
+	const bool bChanged = bIsBasicAttackInputHeld != bNewBasicAttackInputHeld;
 	bIsBasicAttackInputHeld = bNewBasicAttackInputHeld;
+	// Other players see the raised/lowered pose through replication.
+	if (bChanged && !HasAuthority() && IsLocallyControlled())
+	{
+		ServerSetBasicAttackInputHeld(bNewBasicAttackInputHeld);
+	}
+}
+
+void APlayerCharacter::EndBasicAttackMontageLoop()
+{
+	if (!BasicAttackMontage) return;
+	if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance(); AnimInstance && AnimInstance->Montage_IsPlaying(BasicAttackMontage))
+	{
+		// The first section may still be named Default in an artist-authored
+		// montage, so transition from whatever section is active right now.
+		const FName CurrentSection = AnimInstance->Montage_GetCurrentSection(BasicAttackMontage);
+		if (!CurrentSection.IsNone())
+		{
+			AnimInstance->Montage_SetNextSection(CurrentSection, BasicAttackEndSection, BasicAttackMontage);
+			bBasicAttackMontageEnding = true;
+		}
+	}
 }
 
 void APlayerCharacter::SetAttackAimLocation(const FVector& NewAimLocation)
@@ -367,6 +618,12 @@ void APlayerCharacter::UpdateActionStates()
 	if (bIsAttacking && CurrentTime >= AttackStateEndTime)
 	{
 		bIsAttacking = false;
+	}
+
+	// Hit reaction / stun timers belong to the server; clients receive the flags through replication.
+	if (!HasAuthority())
+	{
+		return;
 	}
 
 	if (bIsHitReacting && CurrentTime >= HitReactionEndTime)

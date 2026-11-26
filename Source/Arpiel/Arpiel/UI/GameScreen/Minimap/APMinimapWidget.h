@@ -29,6 +29,12 @@ public:
 	/** Creates one marker per actor. Call once after the map's placed actors are available. */
 	void InitializeActorMarkers(const TArray<AActor*>& EnemyActors, const TArray<AActor*>& NPCActors);
 
+	/**
+	 * Adds markers for actors that appeared after InitializeActorMarkers (spawner enemies, replicated
+	 * enemies, other players) and removes markers of destroyed actors. Already-tracked actors are skipped.
+	 */
+	void SyncDynamicMarkers(const TArray<AActor*>& EnemyActors, const TArray<AActor*>& PlayerActors);
+
 	/** Updates marker positions from the capture's real size and orientation. */
 	void RefreshActorMarkers(const FVector& PlayerLocation, const FVector& PlayerForward, const FVector& CaptureRight, const FVector& CaptureUp, float CaptureOrthoWidth);
 
@@ -48,6 +54,13 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
 	FVector2D NPCMarkerSize = FVector2D(12.0f, 12.0f);
+
+	/** Other players (online). Leave empty to hide them on the minimap. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
+	TObjectPtr<UTexture2D> PlayerMarkerImage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Minimap|Markers")
+	FVector2D PlayerMarkerSize = FVector2D(10.0f, 10.0f);
 
 protected:
 	/** Required: Image whose brush is the circular UI material. */

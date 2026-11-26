@@ -16,6 +16,7 @@ class ARPIEL_API UAPEquipmentComponent : public UActorComponent
 public:
 	UAPEquipmentComponent();
 	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	UFUNCTION(BlueprintPure, Category = "Equipment") int32 GetAccessorySlotCount() const { return AccessorySlots.Num(); }
 	/** Increasing preserves equipped accessories; decreasing fails if it would discard one. */
 	UFUNCTION(BlueprintCallable, Category = "Equipment") bool SetAccessorySlotCount(int32 NewSlotCount);
@@ -37,14 +38,23 @@ public:
 	DECLARE_MULTICAST_DELEGATE(FOnEquipmentChanged); FOnEquipmentChanged OnEquipmentChanged;
 protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment", meta = (ClampMin = "1")) int32 InitialAccessorySlots = 1;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Equipment") FAPItemSlot Weapon;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Equipment") FAPItemSlot Head;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Equipment") FAPItemSlot UpperBody;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Equipment") FAPItemSlot LowerBody;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Equipment") FAPItemSlot Shoes;
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Equipment") TArray<FAPItemSlot> AccessorySlots;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Equipment, Category = "Equipment") FAPItemSlot Weapon;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Equipment, Category = "Equipment") FAPItemSlot Head;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Equipment, Category = "Equipment") FAPItemSlot UpperBody;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Equipment, Category = "Equipment") FAPItemSlot LowerBody;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Equipment, Category = "Equipment") FAPItemSlot Shoes;
+	/** Equipment replicates to everyone so other players can inspect gear / show weapon visuals. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Equipment, Category = "Equipment") TArray<FAPItemSlot> AccessorySlots;
 private:
 	UPROPERTY() TObjectPtr<UAPInventoryComponent> Inventory;
+	bool HasOwnerAuthority() const;
+	/** Server: sync replicated item references, then broadcast. */
+	void NotifyEquipmentChanged();
+	UFUNCTION() void OnRep_Equipment();
+	UFUNCTION(Server, Reliable) void ServerEquipFromInventory(int32 InventorySlotIndex, int32 AccessoryIndex);
+	UFUNCTION(Server, Reliable) void ServerUnequip(EAPEquipmentSlot Slot, int32 AccessoryIndex);
+	UFUNCTION(Server, Reliable) void ServerEnhanceEquipped(EAPEquipmentSlot Slot, int32 AccessoryIndex);
+	UFUNCTION(Server, Reliable) void ServerSetAccessorySlotCount(int32 NewSlotCount);
 	FAPItemSlot* GetMutableEquippedItem(EAPEquipmentSlot Slot, int32 AccessoryIndex);
 	const FAPItemSlot* GetEquippedItemPtr(EAPEquipmentSlot Slot, int32 AccessoryIndex) const;
 };

@@ -29,12 +29,35 @@ bool AAPTreasureChest::CanInteract(const APawn* Player) const
 
 bool AAPTreasureChest::Interact(APawn* Player)
 {
-	if (!CanInteract(Player)) return false;
-
-	AAPPlayerState* PlayerState = Player->GetPlayerState<AAPPlayerState>();
-	UAPInventoryComponent* Inventory = PlayerState ? PlayerState->GetInventory() : nullptr;
+	if (!CanInteract(Player) || !Player->HasAuthority()) return false;
 	TArray<FDataTableRowHandle> GrantedRows;
-	if (!Inventory || !PlayerState || !RollRewards(GrantedRows)) return false;
+	bool bAlreadyOpened = false;
+	if (!InteractServer(Player->GetPlayerState<AAPPlayerState>(), GrantedRows, bAlreadyOpened)) return false;
+	ApplyOpenedLocally(Player, GrantedRows);
+	return true;
+}
+
+void AAPTreasureChest::ApplyOpenedLocally(APawn* Player, const TArray<FDataTableRowHandle>& GrantedItems)
+{
+	bOpened = true;
+	SetActorHiddenInGame(true);
+	SetActorEnableCollision(false);
+	if (!GrantedItems.IsEmpty()) OnChestOpened(Player, GrantedItems);
+}
+
+bool AAPTreasureChest::InteractServer(AAPPlayerState* PlayerState, TArray<FDataTableRowHandle>& OutGrantedItems, bool& bOutAlreadyOpened)
+{
+	OutGrantedItems.Reset();
+	bOutAlreadyOpened = false;
+	APawn* Player = PlayerState ? PlayerState->GetPawn() : nullptr;
+	if (!Player || ItemPool.IsEmpty()) return false;
+	const FString Key = PlayerState->GetAccountId().IsEmpty() ? PlayerState->GetPlayerName() : PlayerState->GetAccountId();
+	if (OpenedAccounts.Contains(Key)) { bOutAlreadyOpened = true; return false; }
+	if (FVector::DistSquared2D(GetActorLocation(), Player->GetActorLocation()) > FMath::Square(InteractionRange + 100.0f)) return false;
+
+	UAPInventoryComponent* Inventory = PlayerState->GetInventory();
+	TArray<FDataTableRowHandle> GrantedRows;
+	if (!Inventory || !RollRewards(GrantedRows)) return false;
 
 	TArray<UAPItemDataAsset*> GrantedItems;
 	for (const FDataTableRowHandle& ItemRow : GrantedRows)
@@ -45,10 +68,8 @@ bool AAPTreasureChest::Interact(APawn* Player)
 	}
 	if (!Inventory->AddItems(GrantedItems)) return false;
 
-	bOpened = true;
-	SetActorHiddenInGame(true);
-	SetActorEnableCollision(false);
-	OnChestOpened(Player, GrantedRows);
+	OpenedAccounts.Add(Key);
+	OutGrantedItems = GrantedRows;
 	return true;
 }
 

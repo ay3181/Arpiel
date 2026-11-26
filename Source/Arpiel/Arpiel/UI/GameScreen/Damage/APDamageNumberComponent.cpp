@@ -9,12 +9,33 @@ UAPDamageNumberComponent::UAPDamageNumberComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 	SetMobility(EComponentMobility::Movable);
+	SetIsReplicatedByDefault(true);
 }
 
 void UAPDamageNumberComponent::ShowDamage(float Damage, bool bIsCritical)
 {
+	const AActor* Owner = GetOwner();
+	if (!IsValid(Owner) || Damage <= 0.0f)
+	{
+		return;
+	}
+	if (Owner->HasAuthority() && Owner->GetIsReplicated() && GetNetMode() != NM_Standalone)
+	{
+		MulticastShowDamage(Damage, bIsCritical);
+		return;
+	}
+	ShowDamageLocal(Damage, bIsCritical);
+}
+
+void UAPDamageNumberComponent::MulticastShowDamage_Implementation(float Damage, bool bIsCritical)
+{
+	ShowDamageLocal(Damage, bIsCritical);
+}
+
+void UAPDamageNumberComponent::ShowDamageLocal(float Damage, bool bIsCritical)
+{
 	AActor* Owner = GetOwner();
-	if (!IsValid(Owner) || Damage <= 0.0f || !DamageNumberWidgetClass)
+	if (!IsValid(Owner) || Damage <= 0.0f || !DamageNumberWidgetClass || GetNetMode() == NM_DedicatedServer)
 	{
 		return;
 	}

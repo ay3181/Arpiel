@@ -11,6 +11,7 @@ class UAnimMontage;
 class AAttackProjectile;
 class UAPDamageNumberComponent;
 class UAPMinimapCaptureComponent;
+class UAPPlayerNameplateComponent;
 
 /** Player pawn: camera, movement presentation, and damage forwarding only. */
 UCLASS()
@@ -24,11 +25,30 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void OnRep_PlayerState() override;
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void PawnClientRestart() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	void ZoomCamera(float Value);
 	void BeginBasicAttack(AActor* Target);
 	void SetBasicAttackInputHeld(bool bNewBasicAttackInputHeld);
+
+	/**
+	 * Network entry point used by the controller: plays the swing locally right away (prediction) and asks the
+	 * server to perform the authoritative attack (projectile + damage). On the server/standalone it does both directly.
+	 */
+	void RequestBasicAttack(AActor* Target, const FVector& AimLocation, bool bKeepHorizontal);
+
+	/** Applies the mesh/AnimBP of the PlayerState's character row (other players may use other characters). */
+	UFUNCTION(BlueprintCallable, Category = "Appearance") void ApplyCharacterAppearance();
+
+	/** Fired on every machine when this character dies / is revived (replicated). */
+	UFUNCTION(BlueprintImplementableEvent, Category = "State") void OnCharacterDied();
+	UFUNCTION(BlueprintImplementableEvent, Category = "State") void OnCharacterRevived();
+	/** Server: clears the dead state on this pawn after AAPPlayerState::Revive (in-place resurrection). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "State") void ReviveInPlace();
 	/** Spawns this character's configured basic-attack projectile toward the captured mouse aim point. */
 	void FireBasicAttackProjectile(const FVector& AimLocation, bool bKeepHorizontal);
 
@@ -77,6 +97,18 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<UCameraComponent> FollowCamera;
+
+	/** Name / guild / level / HP above other players. Assign a UAPPlayerNameplateWidget WBP in the character Blueprint. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UAPPlayerNameplateComponent> PlayerNameplateComponent;
+
+	/** Server-side tolerance for the basic-attack rate (latency jitter). 0.8 = allow 20% faster than BasicAttackCooldown. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Network", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float ServerAttackRateTolerance = 0.75f;
+
+	/** Minimum seconds between two server-accepted basic attacks (keep equal to the controller's BasicAttackCooldown). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|Network", meta = (ClampMin = "0.0"))
+	float ServerBasicAttackInterval = 0.45f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera|Zoom")
 	float QuarterViewArmLength = 900.0f;
@@ -216,14 +248,14 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
 	bool bIsAttacking = false;
 
-	/** True while the basic-attack input is held, including when no valid target is under the cursor. */
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Combat")
+	/** True while the basic-attack input is held, including when no valid target is under the cursor. Replicated to other players. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_BasicAttackInputHeld, Category = "Combat")
 	bool bIsBasicAttackInputHeld = false;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "State")
 	bool bIsHitReacting = false;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_IsDead, Category = "State")
 	bool bIsDead = false;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
@@ -235,7 +267,7 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
 	bool bIsCasting = false;
 
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_IsStunned, Category = "State")
 	bool bIsStunned = false;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
@@ -261,7 +293,10 @@ private:
 	static constexpr int32 MinZoomLevel = -1;
 	static constexpr int32 MaxZoomLevel = 4;
 	int32 ZoomLevel = 0;
+	/** Replicated to other players so their Animation Blueprints detect each new swing. */
+	UPROPERTY(Replicated)
 	int32 BasicAttackSerial = 0;
+	float LastServerBasicAttackTime = -1000.0f;
 	FVector AttackAimLocation = FVector::ZeroVector;
 	bool bHasAttackAim = false;
 	float AttackStateEndTime = 0.0f;
@@ -271,6 +306,20 @@ private:
 	float StunImmunityEndTime = 0.0f;
 	float NextDodgeTime = 0.0f;
 	bool bBasicAttackMontageEnding = false;
+
+	UFUNCTION(Server, Reliable) void ServerBasicAttack(AActor* Target, FVector_NetQuantize AimLocation, bool bKeepHorizontal);
+	UFUNCTION(Server, Reliable) void ServerSetBasicAttackInputHeld(bool bHeld);
+	UFUNCTION(NetMulticast, Unreliable) void MulticastBasicAttack(AActor* Target, FVector_NetQuantize AimLocation);
+	UFUNCTION(NetMulticast, Reliable) void MulticastSkillHitReacted(float Damage);
+	UFUNCTION() void OnRep_IsDead();
+	UFUNCTION() void OnRep_IsStunned();
+	UFUNCTION() void OnRep_BasicAttackInputHeld();
+	void HandleProfileChanged();
+	void PlayBasicAttackPresentation(AActor* Target);
+	void EndBasicAttackMontageLoop();
+	void HandleDeath();
+	FDelegateHandle ProfileChangedHandle;
+	TWeakObjectPtr<class USkeletalMesh> AppliedSkeletalMesh;
 
 	void UpdateCamera(float DeltaTime);
 	void UpdateActionStates();

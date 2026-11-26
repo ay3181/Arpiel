@@ -28,10 +28,25 @@
 #include "InputActionValue.h"
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
+#include "Arpiel/Core/APGameMode.h"
+#include "Arpiel/MMO/APChatComponent.h"
+#include "Arpiel/MMO/APLootDrop.h"
+#include "Arpiel/MMO/APQuestComponent.h"
+#include "Arpiel/MMO/APShopNPC.h"
+#include "Arpiel/MMO/APZonePortal.h"
+#include "Arpiel/MMO/APMMOLibrary.h"
+#include "Arpiel/MMO/UI/APChatWidget.h"
+#include "Arpiel/MMO/UI/APRespawnWidget.h"
+#include "Arpiel/MMO/UI/APTradeWidget.h"
+#include "Arpiel/MMO/UI/APShopWidget.h"
+#include "Arpiel/MMO/UI/APInvitePopupWidget.h"
 AAPPlayerController::AAPPlayerController()
 {
 	bShowMouseCursor = true;
 	DefaultMouseCursor = EMouseCursor::Default;
+	ChatComponent = CreateDefaultSubobject<UAPChatComponent>(TEXT("Chat"));
+	SocialComponent = CreateDefaultSubobject<UAPSocialComponent>(TEXT("Social"));
+	TradeComponent = CreateDefaultSubobject<UAPTradeComponent>(TEXT("Trade"));
 }
 
 void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& Source)
@@ -68,11 +83,34 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	CharacterWidgetClass = Source.CharacterWidgetClass;
 	CharacterWindowZOrder = Source.CharacterWindowZOrder;
 	BasicAttackCooldown = Source.BasicAttackCooldown;
+	ChatFocusAction = Source.ChatFocusAction;
+	PartyWindowAction = Source.PartyWindowAction;
+	GuildWindowAction = Source.GuildWindowAction;
+	FriendsWindowAction = Source.FriendsWindowAction;
+	QuestLogAction = Source.QuestLogAction;
+	ChatWidgetClass = Source.ChatWidgetClass;
+	ChatZOrder = Source.ChatZOrder;
+	PartyWidgetClass = Source.PartyWidgetClass;
+	GuildWidgetClass = Source.GuildWidgetClass;
+	FriendsWidgetClass = Source.FriendsWidgetClass;
+	QuestLogWidgetClass = Source.QuestLogWidgetClass;
+	MMOWindowZOrder = Source.MMOWindowZOrder;
+	RespawnWidgetClass = Source.RespawnWidgetClass;
+	TradeWidgetClass = Source.TradeWidgetClass;
+	DefaultShopWidgetClass = Source.DefaultShopWidgetClass;
+	InvitePopupWidgetClass = Source.InvitePopupWidgetClass;
+	PopupZOrder = Source.PopupZOrder;
 }
 
 void AAPPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (IsLocalController())
+	{
+		if (SocialComponent) SocialComponent->OnInviteReceived.AddUniqueDynamic(this, &ThisClass::HandleInviteReceived);
+		if (TradeComponent) TradeComponent->OnTradeUpdated.AddUniqueDynamic(this, &ThisClass::HandleTradeUpdated);
+	}
 
 	if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
 		ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
@@ -91,8 +129,24 @@ void AAPPlayerController::BeginPlayingState()
 	RefreshGameScreen();
 }
 
+void AAPPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	const TArray<UUserWidget*> OwnedWidgets = { ChatWidget.Get(), RespawnWidget.Get(), TradeWidget.Get(), ShopWidget.Get(), InvitePopupWidget.Get() };
+	for (UUserWidget* Widget : OwnedWidgets)
+	{
+		if (IsValid(Widget)) Widget->RemoveFromParent();
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
 void AAPPlayerController::RefreshGameScreen()
 {
+	if (IsLocalController() && ChatWidgetClass && !IsValid(ChatWidget))
+	{
+		ChatWidget = CreateWidget<UAPChatWidget>(this, ChatWidgetClass);
+		if (IsValid(ChatWidget)) ChatWidget->AddToViewport(ChatZOrder);
+	}
+
 	const TSubclassOf<UAPUserWidget> DesiredGameScreenClass = GetGameScreenClass();
 	if (!DesiredGameScreenClass)
 	{
@@ -203,6 +257,11 @@ void AAPPlayerController::SetupInputComponent()
 	if (SkillQuickslot7Action) EnhancedInputComponent->BindAction(SkillQuickslot7Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 6);
 	if (SkillQuickslot8Action) EnhancedInputComponent->BindAction(SkillQuickslot8Action, ETriggerEvent::Started, this, &ThisClass::UseSkillQuickslot, 7);
 	if (UltimateSkillAction) EnhancedInputComponent->BindAction(UltimateSkillAction, ETriggerEvent::Started, this, &ThisClass::UseUltimateSkill);
+	if (ChatFocusAction) EnhancedInputComponent->BindAction(ChatFocusAction, ETriggerEvent::Started, this, &ThisClass::FocusChatInput);
+	if (PartyWindowAction) EnhancedInputComponent->BindAction(PartyWindowAction, ETriggerEvent::Started, this, &ThisClass::TogglePartyWindowInput);
+	if (GuildWindowAction) EnhancedInputComponent->BindAction(GuildWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleGuildWindowInput);
+	if (FriendsWindowAction) EnhancedInputComponent->BindAction(FriendsWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleFriendsWindowInput);
+	if (QuestLogAction) EnhancedInputComponent->BindAction(QuestLogAction, ETriggerEvent::Started, this, &ThisClass::ToggleQuestLogInput);
 }
 
 void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
@@ -249,11 +308,50 @@ void AAPPlayerController::InteractWithTreasureChest()
 	FHitResult ChestHit;
 	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit))
 	{
-		if (AAPTreasureChest* Chest = Cast<AAPTreasureChest>(ChestHit.GetActor()))
+		AActor* HitActor = ChestHit.GetActor();
+		if (Cast<AAPTreasureChest>(HitActor) || Cast<AAPLootDrop>(HitActor) || Cast<AAPZonePortal>(HitActor))
 		{
-			Chest->Interact(GetPawn());
+			// Rewards are granted by the server (per-player chest state, shared loot bags).
+			ServerInteractWorldObject(HitActor);
 		}
 	}
+}
+
+void AAPPlayerController::ServerInteractWorldObject_Implementation(AActor* Target)
+{
+	InteractWorldObjectAuthoritative(Target);
+}
+
+void AAPPlayerController::InteractWorldObjectAuthoritative(AActor* Target)
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	if (!Target || !APState || !GetPawn()) return;
+	if (AAPTreasureChest* Chest = Cast<AAPTreasureChest>(Target))
+	{
+		TArray<FDataTableRowHandle> Granted;
+		bool bAlreadyOpened = false;
+		if (Chest->InteractServer(APState, Granted, bAlreadyOpened) || bAlreadyOpened)
+		{
+			// The opener's client hides its local copy of the chest (and plays the BP event when items were granted).
+			if (IsLocalController()) Chest->ApplyOpenedLocally(GetPawn(), Granted);
+			else ClientChestOpened(Chest, Granted);
+		}
+		return;
+	}
+	if (AAPLootDrop* Loot = Cast<AAPLootDrop>(Target))
+	{
+		Loot->TryPickup(APState);
+		return;
+	}
+	if (AAPZonePortal* Portal = Cast<AAPZonePortal>(Target))
+	{
+		if (FVector::Dist2D(Portal->GetActorLocation(), GetPawn()->GetActorLocation()) <= 400.0f) Portal->UsePortal(APState);
+	}
+}
+
+void AAPPlayerController::ClientChestOpened_Implementation(AAPTreasureChest* Chest, const TArray<FDataTableRowHandle>& GrantedItems)
+{
+	if (Chest) Chest->ApplyOpenedLocally(GetPawn(), GrantedItems);
 }
 
 void AAPPlayerController::BeginBasicAttackInput(const FInputActionValue& Value)
@@ -441,7 +539,7 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 	APawn* PlayerPawn = GetPawn();
 	FHitResult ChestHit;
 	if (GetHitResultUnderCursorByChannel(UEngineTypes::ConvertToTraceType(ECC_Visibility), false, ChestHit)
-		&& Cast<AAPTreasureChest>(ChestHit.GetActor()))
+		&& (Cast<AAPTreasureChest>(ChestHit.GetActor()) || Cast<AAPLootDrop>(ChestHit.GetActor())))
 	{
 		// Right-click opens the chest through InteractWithTreasureChest; do not
 		// also fire a basic attack if the same mouse button is mapped to one.
@@ -461,7 +559,15 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 
 	if (APNPCBase* NPC = Cast<APNPCBase>(Target))
 	{
-		NPC->Interact(PlayerPawn);
+		// Conversations are local UI; the server only records "talk" quest objectives.
+		if (NPC->Interact(PlayerPawn))
+		{
+			if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+			{
+				if (UAPQuestComponent* Quests = APState->GetQuests()) Quests->NotifyTalkedTo(NPC);
+			}
+			if (AAPShopNPC* Shop = Cast<AAPShopNPC>(NPC)) OpenShop(Shop);
+		}
 		return;
 	}
 
@@ -487,10 +593,9 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 		return;
 	}
 
-	PlayerCharacter->SetAttackAimLocation(AimLocation);
 	NextBasicAttackTime = GetWorld()->GetTimeSeconds() + BasicAttackCooldown;
-	PlayerCharacter->BeginBasicAttack(Target);
-	PlayerCharacter->FireBasicAttackProjectile(AimLocation, !bAimAtTarget);
+	// Local swing right away; the server spawns the projectile and applies damage.
+	PlayerCharacter->RequestBasicAttack(Target, AimLocation, !bAimAtTarget);
 }
 
 void AAPPlayerController::PlayerTick(float DeltaTime)
@@ -601,6 +706,59 @@ void AAPPlayerController::DebugSkill(FName SkillId)
 		return;
 	}
 
+	// Enemy under the cursor (homing skills such as the paper crane lock onto it).
+	AActor* CursorTarget = nullptr;
+	{
+		FHitResult EnemyHit;
+		TArray<TEnumAsByte<EObjectTypeQuery>> EnemyTypes;
+		EnemyTypes.Add(UEngineTypes::ConvertToObjectType(ECC_GameTraceChannel2));
+		if (GetHitResultUnderCursorForObjects(EnemyTypes, false, EnemyHit)) CursorTarget = Cast<AEnemyBase>(EnemyHit.GetActor());
+	}
+
+	if (!HasAuthority())
+	{
+		if (!APPlayerState->CanUseSkill(SkillId))
+		{
+			if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Yellow, FString::Printf(TEXT("[Skill] %s not ready: cooldown %.1fs, mana %.0f/%.0f"),
+				*SkillId.ToString(), APPlayerState->GetSkillCooldownRemaining(SkillId), APPlayerState->GetMana(), APPlayerState->GetSkillManaCost(SkillId)));
+			return;
+		}
+		ServerCastSkill(SkillId, Center, CursorTarget);
+		return;
+	}
+	CastSkillAuthoritative(SkillId, Center, CursorTarget);
+}
+
+void AAPPlayerController::ServerCastSkill_Implementation(FName SkillId, FVector_NetQuantize Center, AActor* TargetActor)
+{
+	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	const APawn* PlayerPawn = GetPawn();
+	FAPSkillDataRow Skill;
+	if (!APPlayerState || !PlayerPawn || !APPlayerState->GetSkillData(SkillId, Skill)) return;
+	// Never trust the client's distance: clamp to the skill's range (+ latency slack) around the server pawn.
+	FVector SafeCenter = Center;
+	const float MaxRange = Skill.Range > 0.0f ? Skill.Range + 150.0f : 0.0f;
+	const FVector Origin = PlayerPawn->GetActorLocation();
+	FVector2D Offset(SafeCenter.X - Origin.X, SafeCenter.Y - Origin.Y);
+	if (MaxRange > 0.0f && Offset.SizeSquared() > FMath::Square(MaxRange))
+	{
+		Offset = Offset.GetSafeNormal() * Skill.Range;
+		SafeCenter.X = Origin.X + Offset.X;
+		SafeCenter.Y = Origin.Y + Offset.Y;
+		SnapToGround(SafeCenter);
+	}
+	CastSkillAuthoritative(SkillId, SafeCenter, TargetActor);
+}
+
+void AAPPlayerController::CastSkillAuthoritative(FName SkillId, FVector Center, AActor* TargetActor)
+{
+	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	APawn* PlayerPawn = GetPawn();
+	UWorld* World = GetWorld();
+	FAPSkillDataRow Skill;
+	if (!HasAuthority() || !APPlayerState || !PlayerPawn || !World || !APPlayerState->GetSkillData(SkillId, Skill)) return;
+	if (const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(PlayerPawn); PlayerCharacter && (PlayerCharacter->IsDead() || !PlayerCharacter->CanAttack())) return;
+
 	const float Cost = APPlayerState->GetSkillManaCost(SkillId);
 	if (!APPlayerState->TryCommitSkill(SkillId))
 	{
@@ -618,7 +776,7 @@ void AAPPlayerController::DebugSkill(FName SkillId)
 		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		if (AAPSkillActor* SkillActor = World->SpawnActor<AAPSkillActor>(Skill.SkillActorClass, PlayerPawn->GetActorLocation(), FRotator::ZeroRotator, SpawnParams))
 		{
-			SkillActor->InitSkill(SkillId, APPlayerState, Center);
+			SkillActor->InitSkill(SkillId, APPlayerState, Center, TargetActor);
 		}
 		if (GEngine)
 		{
@@ -796,8 +954,133 @@ int32 AAPPlayerController::ApplySkillAreaHit(FName SkillId, const FVector& Cente
 
 void AAPPlayerController::DebugRefillMana()
 {
+	ServerDebugRefillMana();
+}
+
+void AAPPlayerController::ServerDebugRefillMana_Implementation()
+{
+#if !UE_BUILD_SHIPPING
 	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>())
 	{
 		APPlayerState->RestoreMana(APPlayerState->GetMaxMana());
+	}
+#endif
+}
+
+// ------------------------------------------------------------------ MMO
+
+void AAPPlayerController::Chat(const FString& Line)
+{
+	if (ChatComponent) ChatComponent->SubmitChatLine(Line, EAPChatChannel::Say);
+}
+
+void AAPPlayerController::ToggleMMOWindow(TSubclassOf<UAPUserWidget> WidgetClass)
+{
+	UAPUIManagerSubsystem* UIManager = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (UIManager && WidgetClass) UIManager->ToggleWidget(WidgetClass, MMOWindowZOrder);
+}
+
+void AAPPlayerController::TogglePartyWindow() { ToggleMMOWindow(PartyWidgetClass); }
+void AAPPlayerController::ToggleGuildWindow() { ToggleMMOWindow(GuildWidgetClass); }
+void AAPPlayerController::ToggleFriendsWindow() { ToggleMMOWindow(FriendsWidgetClass); }
+void AAPPlayerController::ToggleQuestLog() { ToggleMMOWindow(QuestLogWidgetClass); }
+void AAPPlayerController::FocusChatInput(const FInputActionValue&) { FocusChat(); }
+void AAPPlayerController::TogglePartyWindowInput(const FInputActionValue&) { TogglePartyWindow(); }
+void AAPPlayerController::ToggleGuildWindowInput(const FInputActionValue&) { ToggleGuildWindow(); }
+void AAPPlayerController::ToggleFriendsWindowInput(const FInputActionValue&) { ToggleFriendsWindow(); }
+void AAPPlayerController::ToggleQuestLogInput(const FInputActionValue&) { ToggleQuestLog(); }
+
+void AAPPlayerController::FocusChat()
+{
+	if (IsValid(ChatWidget)) ChatWidget->FocusInput();
+}
+
+void AAPPlayerController::OpenShop(AAPShopNPC* Shop)
+{
+	if (!IsLocalController() || !Shop) return;
+	const TSubclassOf<UAPShopWidget> WidgetClass = Shop->ShopWidgetClass ? Shop->ShopWidgetClass : DefaultShopWidgetClass;
+	if (!WidgetClass) return;
+	if (IsValid(ShopWidget)) ShopWidget->RemoveFromParent();
+	ShopWidget = CreateWidget<UAPShopWidget>(this, WidgetClass);
+	if (IsValid(ShopWidget))
+	{
+		ShopWidget->SetShop(Shop);
+		ShopWidget->AddToViewport(MMOWindowZOrder);
+	}
+}
+
+void AAPPlayerController::ServerBuyFromShop_Implementation(AAPShopNPC* Shop, int32 EntryIndex, int32 Count)
+{
+	FString Error;
+	if (Shop && !Shop->Buy(GetPlayerState<AAPPlayerState>(), EntryIndex, Count, Error) && !Error.IsEmpty()) UAPMMOLibrary::Notify(this, Error);
+}
+
+void AAPPlayerController::ServerSellToShop_Implementation(AAPShopNPC* Shop, EAPItemCategory Category, int32 SlotIndex, int32 Count)
+{
+	FString Error;
+	if (Shop && !Shop->Sell(GetPlayerState<AAPPlayerState>(), Category, SlotIndex, Count, Error) && !Error.IsEmpty()) UAPMMOLibrary::Notify(this, Error);
+}
+
+void AAPPlayerController::ServerRequestReturnToTown_Implementation(FName TownLevelName)
+{
+	if (AAPGameMode* GameMode = GetWorld()->GetAuthGameMode<AAPGameMode>()) GameMode->RequestReturnToTown(this, TownLevelName);
+}
+
+FName AAPPlayerController::GetConfiguredTownLevelName() const
+{
+	const UAPDungeonResultWidget* WidgetDefaults = DungeonResultWidgetClass ? DungeonResultWidgetClass->GetDefaultObject<UAPDungeonResultWidget>() : nullptr;
+	return WidgetDefaults ? WidgetDefaults->TownLevelName : NAME_None;
+}
+
+void AAPPlayerController::ServerRequestRespawn_Implementation()
+{
+	const AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	if (!APState || !APState->IsDead()) return;
+	if (AAPGameMode* GameMode = GetWorld()->GetAuthGameMode<AAPGameMode>()) GameMode->RespawnPlayer(this);
+}
+
+void AAPPlayerController::ClientOnPlayerDied_Implementation(float RespawnDelay)
+{
+	CancelSkillAiming();
+	if (!RespawnWidgetClass) return;
+	if (!IsValid(RespawnWidget)) RespawnWidget = CreateWidget<UAPRespawnWidget>(this, RespawnWidgetClass);
+	if (IsValid(RespawnWidget))
+	{
+		RespawnWidget->StartCountdown(RespawnDelay);
+		if (!RespawnWidget->IsInViewport()) RespawnWidget->AddToViewport(PopupZOrder);
+	}
+}
+
+void AAPPlayerController::ClientOnPlayerRespawned_Implementation()
+{
+	if (IsValid(RespawnWidget)) RespawnWidget->RemoveFromParent();
+}
+
+void AAPPlayerController::HandleInviteReceived(EAPInviteType InviteType, const FString& InviterName, const FString& Context)
+{
+	if (!InvitePopupWidgetClass) return;
+	if (!IsValid(InvitePopupWidget)) InvitePopupWidget = CreateWidget<UAPInvitePopupWidget>(this, InvitePopupWidgetClass);
+	if (IsValid(InvitePopupWidget))
+	{
+		InvitePopupWidget->ShowInvite(InviteType, InviterName, Context);
+		if (!InvitePopupWidget->IsInViewport()) InvitePopupWidget->AddToViewport(PopupZOrder);
+	}
+}
+
+void AAPPlayerController::HandleTradeUpdated(const FAPTradeView& View)
+{
+	if (View.bActive)
+	{
+		if (!TradeWidgetClass) return;
+		if (!IsValid(TradeWidget)) TradeWidget = CreateWidget<UAPTradeWidget>(this, TradeWidgetClass);
+		if (IsValid(TradeWidget))
+		{
+			if (!TradeWidget->IsInViewport()) TradeWidget->AddToViewport(MMOWindowZOrder);
+			TradeWidget->RefreshTrade(View);
+		}
+	}
+	else if (IsValid(TradeWidget))
+	{
+		TradeWidget->RemoveFromParent();
 	}
 }

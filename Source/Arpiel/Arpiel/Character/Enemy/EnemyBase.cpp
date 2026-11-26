@@ -13,6 +13,13 @@
 #include "Kismet/GameplayStatics.h"
 #include "Arpiel/UI/GameScreen/Enemy/APEnemyNameplateComponent.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
+#include "Arpiel/Core/APMMOSettings.h"
+#include "Arpiel/Item/APItemDataAsset.h"
+#include "Arpiel/MMO/APLootDrop.h"
+#include "Arpiel/MMO/APMMOLibrary.h"
+#include "Arpiel/MMO/APPartySubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Net/UnrealNetwork.h"
 
 AEnemyBase::AEnemyBase()
 {
@@ -40,11 +47,160 @@ AEnemyBase::AEnemyBase()
 
 	AIControllerClass = AAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+
+	bReplicates = true;
+	SetReplicateMovement(true);
+	SetNetUpdateFrequency(20.0f);
+	// Attack/hit notifies must fire on a dedicated server, which never renders the mesh.
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+}
+
+void AEnemyBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AEnemyBase, EnemyLevel);
+	DOREPLIFETIME(AEnemyBase, MaxHealth);
+	DOREPLIFETIME(AEnemyBase, CurrentHealth);
+	DOREPLIFETIME(AEnemyBase, bIsAttacking);
+	DOREPLIFETIME(AEnemyBase, bIsHitReacting);
+	DOREPLIFETIME(AEnemyBase, bIsUsingSkill);
+	DOREPLIFETIME(AEnemyBase, bIsDead);
+	DOREPLIFETIME(AEnemyBase, CurrentTarget);
+	DOREPLIFETIME(AEnemyBase, bIsReturningHome);
+}
+
+void AEnemyBase::OnRep_Health()
+{
+	OnHealthChanged(CurrentHealth, MaxHealth);
+	EnemyHealthChangedDelegate.Broadcast(CurrentHealth, MaxHealth);
+}
+
+void AEnemyBase::OnRep_IsDead()
+{
+	if (bIsDead) ApplyDeathPresentation(nullptr);
+}
+
+void AEnemyBase::MulticastBasicAttack_Implementation(APawn* Target)
+{
+	OnBasicAttack(Target);
+}
+
+void AEnemyBase::MulticastSkillUsed_Implementation(APawn* Target)
+{
+	OnSkillUsed(Target);
+}
+
+void AEnemyBase::MulticastHitReaction_Implementation()
+{
+	PlayHitReactionMontage();
+}
+
+void AEnemyBase::PlayHitReactionMontage()
+{
+	// A state boolean that is already true cannot re-enter an Animation Blueprint
+	// state. Restart the montage explicitly so every hit begins at frame zero.
+	if (HitReactionMontage)
+	{
+		if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
+		{
+			AnimInstance->Montage_Stop(0.0f, HitReactionMontage);
+			AnimInstance->Montage_Play(HitReactionMontage, 1.0f, EMontagePlayReturnType::MontageLength, 0.0f, false);
+		}
+	}
+}
+
+void AEnemyBase::AddThreat(APawn* Attacker, float Amount)
+{
+	if (!Attacker || Amount <= 0.0f) return;
+	ThreatTable.FindOrAdd(TWeakObjectPtr<APawn>(Attacker)) += Amount;
+}
+
+APawn* AEnemyBase::FindNearestPlayerPawn(float MaxDistance) const
+{
+	APawn* Best = nullptr;
+	float BestDistance = FMath::Square(MaxDistance);
+	for (const AAPPlayerState* Player : UAPMMOLibrary::GetAllPlayers(this))
+	{
+		APawn* Pawn = Player->GetPawn();
+		if (!Pawn || Player->IsDead()) continue;
+		const float Distance = FVector::DistSquared2D(GetActorLocation(), Pawn->GetActorLocation());
+		if (Distance <= BestDistance) { Best = Pawn; BestDistance = Distance; }
+	}
+	return Best;
+}
+
+APawn* AEnemyBase::SelectTarget()
+{
+	// Drop dead/invalid/leashed attackers, then pick the highest threat.
+	const float Leash = LeashRange > 0.0f ? LeashRange : DetectionRange * 3.0f;
+	APawn* Best = nullptr;
+	float BestThreat = -1.0f;
+	for (auto It = ThreatTable.CreateIterator(); It; ++It)
+	{
+		APawn* Pawn = It->Key.Get();
+		const AAPPlayerState* TargetPlayerState = Pawn ? Pawn->GetPlayerState<AAPPlayerState>() : nullptr;
+		const bool bLeashed = bReturnToHome && Pawn && FVector::DistSquared2D(HomeLocation, Pawn->GetActorLocation()) > FMath::Square(Leash);
+		if (!Pawn || !TargetPlayerState || TargetPlayerState->IsDead() || bLeashed)
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+		if (It->Value > BestThreat) { Best = Pawn; BestThreat = It->Value; }
+	}
+	return Best;
+}
+
+void AEnemyBase::SpawnLoot(AAPPlayerState* LootOwner)
+{
+	UWorld* World = GetWorld();
+	if (!World || (LootTable.IsEmpty() && !(bDropGoldAsLoot && GoldReward > 0))) return;
+
+	TArray<FAPItemSlot> Items;
+	for (const FAPLootEntry& Entry : LootTable)
+	{
+		if (FMath::FRand() > Entry.DropChance || !LootOwner) continue;
+		UAPItemDataAsset* Item = LootOwner->ResolveItemDataTableRow(Entry.ItemRow);
+		if (!Item) continue;
+		const int32 Count = FMath::RandRange(FMath::Max(1, Entry.MinCount), FMath::Max(Entry.MinCount, Entry.MaxCount));
+		if (Item->IsEquipment())
+		{
+			for (int32 Index = 0; Index < Count; ++Index) { FAPItemSlot& Slot = Items.AddDefaulted_GetRef(); Slot.Item = Item; Slot.Quantity = 1; }
+		}
+		else
+		{
+			FAPItemSlot& Slot = Items.AddDefaulted_GetRef();
+			Slot.Item = Item;
+			Slot.Quantity = Count;
+		}
+	}
+	const int32 LootGold = bDropGoldAsLoot ? GoldReward : 0;
+	if (Items.IsEmpty() && LootGold <= 0) return;
+
+	TSubclassOf<AAPLootDrop> DropClass = LootDropClass;
+	if (!DropClass) DropClass = GetDefault<UAPMMOSettings>()->DefaultLootDropClass.LoadSynchronous();
+	if (!DropClass) DropClass = AAPLootDrop::StaticClass();
+
+	FVector Location = GetActorLocation();
+	Location.Z -= GetSimpleCollisionHalfHeight() * 0.8f;
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (AAPLootDrop* Drop = World->SpawnActor<AAPLootDrop>(DropClass, Location, FRotator::ZeroRotator, Params))
+	{
+		Drop->InitLoot(Items, LootGold, LootOwner);
+	}
 }
 
 void AEnemyBase::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (!HasAuthority())
+	{
+		// Stats come from the server; just show what replicated.
+		OnHealthChanged(CurrentHealth, MaxHealth);
+		EnemyHealthChangedDelegate.Broadcast(CurrentHealth, MaxHealth);
+		return;
+	}
 
 	ApplyRankStats();
 	CurrentHealth = MaxHealth;
@@ -58,7 +214,8 @@ void AEnemyBase::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	if (bIsDead)
+	// AI, timers and damage run on the server only.
+	if (bIsDead || !HasAuthority())
 	{
 		return;
 	}
@@ -94,7 +251,7 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 {
 	Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 
-	if (bIsDead || DamageAmount <= 0.0f)
+	if (!HasAuthority() || bIsDead || DamageAmount <= 0.0f)
 	{
 		return 0.0f;
 	}
@@ -111,7 +268,9 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 	// target; no level-wide registry or Level Blueprint array is needed.
 	if (APawn* AttackerPawn = EventInstigator ? EventInstigator->GetPawn() : nullptr)
 	{
-		EngageTarget(AttackerPawn);
+		// Threat = damage dealt; the first attacker is engaged immediately.
+		AddThreat(AttackerPawn, FMath::Max(1.0f, FinalDamage));
+		if (!CurrentTarget) EngageTarget(AttackerPawn);
 		AlertNearbyEnemies(AttackerPawn);
 	}
 
@@ -133,16 +292,8 @@ float AEnemyBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent
 	// Stop right away instead of waiting for the next AI decision.
 	StopAIMovement();
 
-	// A state boolean that is already true cannot re-enter an Animation Blueprint
-	// state. Restart the montage explicitly so every hit begins at frame zero.
-	if (HitReactionMontage)
-	{
-		if (UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance())
-		{
-			AnimInstance->Montage_Stop(0.0f, HitReactionMontage);
-			AnimInstance->Montage_Play(HitReactionMontage, 1.0f, EMontagePlayReturnType::MontageLength, 0.0f, false);
-		}
-	}
+	// Every client (and the server, for anim-driven timing) restarts the hit montage.
+	MulticastHitReaction();
 
 	return FinalDamage;
 }
@@ -181,7 +332,7 @@ void AEnemyBase::ApplyRankStats()
 
 void AEnemyBase::SetEnemyLevel(int32 NewLevel)
 {
-	if (bIsDead)
+	if (bIsDead || !HasAuthority())
 	{
 		return;
 	}
@@ -207,21 +358,25 @@ void AEnemyBase::UpdateAI()
 		return;
 	}
 
-	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
-	const bool bTargetEscapedDetection = !PlayerPawn
-		|| FVector::DistSquared2D(GetActorLocation(), PlayerPawn->GetActorLocation()) > FMath::Square(DetectionRange);
-	// With return-home disabled, a target acquired by sight or damage remains
-	// valid until this enemy dies. DetectionRange only controls initial aggro.
-	if (bTargetEscapedDetection && (bReturnToHome || !CurrentTarget))
+	// Multiplayer target selection: highest threat first, otherwise the nearest player in sight.
+	APawn* DesiredTarget = SelectTarget();
+	if (!DesiredTarget)
+	{
+		// Without threat, keep the current target only while it stays in sight (or forever with return-home disabled).
+		const bool bCurrentValid = CurrentTarget && !(CurrentTarget->GetPlayerState<AAPPlayerState>() && CurrentTarget->GetPlayerState<AAPPlayerState>()->IsDead());
+		const bool bCurrentInSight = bCurrentValid && FVector::DistSquared2D(GetActorLocation(), CurrentTarget->GetActorLocation()) <= FMath::Square(DetectionRange);
+		DesiredTarget = bCurrentValid && (bCurrentInSight || !bReturnToHome) ? CurrentTarget.Get() : FindNearestPlayerPawn(DetectionRange);
+	}
+	if (!DesiredTarget)
 	{
 		SetTarget(nullptr);
 		ReturnHome();
 		return;
 	}
 
-	if (!CurrentTarget)
+	if (CurrentTarget != DesiredTarget)
 	{
-		SetTarget(PlayerPawn);
+		SetTarget(DesiredTarget);
 	}
 	FaceTarget();
 
@@ -263,8 +418,9 @@ void AEnemyBase::UpdateAI()
 
 void AEnemyBase::EngageTarget(APawn* Target)
 {
-	if (!bIsDead && IsValid(Target))
+	if (HasAuthority() && !bIsDead && IsValid(Target))
 	{
+		AddThreat(Target, 1.0f);
 		SetTarget(Target);
 	}
 }
@@ -406,13 +562,13 @@ void AEnemyBase::AttackTarget()
 	bBasicAttackDamageApplied = false;
 	bBasicAttackDamagePending = true;
 	++BasicAttacksSinceLastSkill;
-	OnBasicAttack(CurrentTarget);
+	MulticastBasicAttack(CurrentTarget);
 }
 
 void AEnemyBase::ApplyBasicAttackDamage()
 {
-	// Damage timing belongs to the animation notify, not to attack start.
-	if (bIsDead || !bBasicAttackDamagePending || bBasicAttackDamageApplied || !CurrentTarget)
+	// Damage timing belongs to the animation notify, not to attack start. Notifies fire on every machine; only the server applies damage.
+	if (!HasAuthority() || bIsDead || !bBasicAttackDamagePending || bBasicAttackDamageApplied || !CurrentTarget)
 	{
 		return;
 	}
@@ -432,7 +588,7 @@ void AEnemyBase::ApplyBasicAttackDamage()
 void AEnemyBase::ApplyMultiHitAttackDamage(float DamageMultiplier)
 {
 	// Unlike ApplyBasicAttackDamage, each MultiHit notify is a separate hit.
-	if (bIsDead || !bIsAttacking || !bBasicAttackDamagePending || !CurrentTarget || DamageMultiplier <= 0.0f)
+	if (!HasAuthority() || bIsDead || !bIsAttacking || !bBasicAttackDamagePending || !CurrentTarget || DamageMultiplier <= 0.0f)
 	{
 		return;
 	}
@@ -467,7 +623,7 @@ bool AEnemyBase::CanDamageCurrentTarget() const
 
 void AEnemyBase::FinishBasicAttack()
 {
-	if (!bIsAttacking)
+	if (!HasAuthority() || !bIsAttacking)
 	{
 		return;
 	}
@@ -496,10 +652,22 @@ void AEnemyBase::Die(AController* Killer)
 	{
 		if (AAPPlayerState* KillerPlayerState = Killer ? Killer->GetPlayerState<AAPPlayerState>() : nullptr)
 		{
-			if (ExperienceReward > 0) KillerPlayerState->GainExperience(ExperienceReward);
-			// Ultimate gauge is granted for every kill, even from monsters that give no EXP.
-			KillerPlayerState->AddUltimateGauge(UltimateGaugeReward);
+			// EXP / gold are shared with nearby party members; the killer also gets the ultimate gauge.
+			UAPPartySubsystem* Parties = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPPartySubsystem>() : nullptr;
+			const int32 DirectGold = bDropGoldAsLoot ? 0 : GoldReward;
+			if (Parties)
+			{
+				Parties->DistributeKillRewards(KillerPlayerState, this, GetActorLocation(), ExperienceReward, DirectGold, UltimateGaugeReward);
+			}
+			else
+			{
+				if (ExperienceReward > 0) KillerPlayerState->GainExperience(ExperienceReward);
+				if (DirectGold > 0) KillerPlayerState->AddGold(DirectGold);
+				KillerPlayerState->AddUltimateGauge(UltimateGaugeReward);
+			}
+			SpawnLoot(KillerPlayerState);
 		}
+		ThreatTable.Reset();
 	}
 
 	bIsAttacking = false;
@@ -510,7 +678,17 @@ void AEnemyBase::Die(AController* Killer)
 	bIsReturningHome = false;
 	SetTarget(nullptr);
 	StopAIMovement();
+	ApplyDeathPresentation(Killer);
+	ForceNetUpdate();
 
+	if (DeathDestroyDelay > 0.0f)
+	{
+		SetLifeSpan(DeathDestroyDelay);
+	}
+}
+
+void AEnemyBase::ApplyDeathPresentation(AController* Killer)
+{
 	// A prior non-lethal hit may still have its montage playing. End it before
 	// Blueprints receive OnEnemyDied and start the death animation.
 	if (HitReactionMontage)
@@ -526,11 +704,6 @@ void AEnemyBase::Die(AController* Killer)
 	HitCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SetCanBeDamaged(false);
 	OnEnemyDied(Killer);
-
-	if (DeathDestroyDelay > 0.0f)
-	{
-		SetLifeSpan(DeathDestroyDelay);
-	}
 }
 
 void AEnemyBase::UseSkill()
@@ -546,7 +719,7 @@ void AEnemyBase::UseSkill()
 	SkillStateEndTime = GetWorld()->GetTimeSeconds() + SkillStateDuration;
 	BasicAttacksSinceLastSkill = 0;
 	UGameplayStatics::ApplyDamage(CurrentTarget, SkillDamage, GetController(), this, UAPSkillDamageType::StaticClass());
-	OnSkillUsed(CurrentTarget);
+	MulticastSkillUsed(CurrentTarget);
 }
 
 void AEnemyBase::FaceTarget()

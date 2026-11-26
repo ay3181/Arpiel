@@ -79,7 +79,8 @@ void AAPSkill_Pinwheel::Tick(float DeltaSeconds)
 
 void AAPSkill_Pinwheel::PullEnemies(float DeltaSeconds)
 {
-	if (PullSpeed <= 0.0f)
+	// Enemy positions are server authoritative (replicated to clients).
+	if (PullSpeed <= 0.0f || !HasAuthority())
 	{
 		return;
 	}

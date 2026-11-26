@@ -13,6 +13,10 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/CoreDelegates.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Arpiel/MMO/APMMOLibrary.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProcess.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace APPlayerName
 {
@@ -244,4 +248,60 @@ UAPItemDataAsset* UAPGameInstance::ResolveItemDataTableRow(const FDataTableRowHa
 	if (Category == EAPItemCategory::Consumable) RuntimeItem->ConsumableRow = ItemRow; else RuntimeItem->EquipmentRow = ItemRow;
 	RuntimeTableItems.Add(CacheKey, RuntimeItem);
 	return RuntimeItem;
+}
+
+// ------------------------------------------------------------------ online
+
+FString UAPGameInstance::GetAccountId() const
+{
+	if (!AccountId.IsEmpty()) return AccountId;
+	// Stable per machine/user until a real login exists. Several PIE clients on one PC get different ids from PlayerName instead.
+	FString Fallback = FString::Printf(TEXT("%s_%s"), FPlatformProcess::ComputerName(), FPlatformProcess::UserName());
+	if (const UWorld* World = GetWorld(); World && World->WorldType == EWorldType::PIE)
+	{
+		Fallback += FString::Printf(TEXT("_PIE%d"), GetWorldContext() ? GetWorldContext()->PIEInstance : 0);
+	}
+	return Fallback;
+}
+
+void UAPGameInstance::SetAccountId(const FString& InAccountId)
+{
+	AccountId = InAccountId.TrimStartAndEnd().Left(64);
+}
+
+UDataTable* UAPGameInstance::GetCharacterTable() const
+{
+	return SelectedPlayerCharacterData.DataTable ? const_cast<UDataTable*>(SelectedPlayerCharacterData.DataTable.Get()) : const_cast<UDataTable*>(DefaultPlayerCharacterData.DataTable.Get());
+}
+
+FString UAPGameInstance::BuildLoginOptions() const
+{
+	return FString::Printf(TEXT("?Account=%s?Family=%s?Given=%s?Char=%s"),
+		*UAPMMOLibrary::EncodeOption(GetAccountId()),
+		*UAPMMOLibrary::EncodeOption(PlayerFamilyName),
+		*UAPMMOLibrary::EncodeOption(PlayerGivenName),
+		*SelectedPlayerCharacterData.RowName.ToString());
+}
+
+void UAPGameInstance::HostListenServer(FName MapName)
+{
+	if (MapName.IsNone()) return;
+	ClearPendingPlayerState();
+	UGameplayStatics::OpenLevel(this, MapName, true, TEXT("listen") + BuildLoginOptions());
+}
+
+void UAPGameInstance::JoinServer(const FString& Address)
+{
+	APlayerController* Controller = GetFirstLocalPlayerController();
+	const FString Trimmed = Address.TrimStartAndEnd();
+	if (!Controller || Trimmed.IsEmpty()) return;
+	ClearPendingPlayerState();
+	Controller->ClientTravel(Trimmed + BuildLoginOptions(), TRAVEL_Absolute);
+}
+
+void UAPGameInstance::ReturnToOfflineMap(FName MapName)
+{
+	if (MapName.IsNone()) return;
+	ClearPendingPlayerState();
+	UGameplayStatics::OpenLevel(this, MapName, true);
 }

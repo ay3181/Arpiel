@@ -89,6 +89,14 @@ protected:
 	AEnemyBase* GetCurrentTarget() const { return CurrentTarget.Get(); }
 
 	virtual void OnSkillStarted() override;
+	/** The crane's homing/random retargeting is decided by the server; clients follow its replicated movement. */
+	virtual bool SimulatesOnClients() const override { return false; }
+	virtual void OnSkillStartedCosmetic() override;
+
+	UFUNCTION(NetMulticast, Reliable) void MulticastCraneHit(AEnemyBase* Enemy, FVector_NetQuantize HitLocation, float Damage);
+	UFUNCTION(NetMulticast, Reliable) void MulticastCraneFizzleStarted();
+	UFUNCTION(NetMulticast, Reliable) void MulticastCraneVanished();
+	void CreateCraneMesh();
 
 private:
 	UPROPERTY(Transient)

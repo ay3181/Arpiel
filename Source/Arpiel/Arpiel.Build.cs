@@ -11,6 +11,7 @@ public class Arpiel : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
 			"CoreUObject",
+			"CoreOnline",
 			"Engine",
 			"InputCore",
 			"EnhancedInput",
@@ -24,7 +25,9 @@ public class Arpiel : ModuleRules
 			"GameplayTags",
 			"GameplayTasks",
 			"DeveloperSettings",
-			"GeometryCollectionEngine"
+			"GeometryCollectionEngine",
+			"NetCore",
+			"NavigationSystem"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

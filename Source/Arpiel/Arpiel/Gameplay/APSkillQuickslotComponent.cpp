@@ -1,11 +1,37 @@
 #include "Arpiel/Gameplay/APSkillQuickslotComponent.h"
 
 #include "Arpiel/Character/Player/APPlayerState.h"
+#include "Net/UnrealNetwork.h"
 
 UAPSkillQuickslotComponent::UAPSkillQuickslotComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
 	AssignedSkills.Init(NAME_None, SlotCount);
+}
+void UAPSkillQuickslotComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UAPSkillQuickslotComponent, AssignedSkills, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UAPSkillQuickslotComponent, UltimateSkill, COND_OwnerOnly);
+}
+bool UAPSkillQuickslotComponent::HasOwnerAuthority() const { const AActor* Owner = GetOwner(); return Owner && Owner->HasAuthority(); }
+void UAPSkillQuickslotComponent::OnRep_Skills() { OnSkillQuickslotsChanged.Broadcast(); }
+void UAPSkillQuickslotComponent::ServerAssignFirstEmpty_Implementation(FName SkillId) { AssignFirstEmpty(SkillId); }
+void UAPSkillQuickslotComponent::ServerAssignToSlot_Implementation(int32 SlotIndex, FName SkillId) { AssignToSlot(SlotIndex, SkillId); }
+void UAPSkillQuickslotComponent::ServerClearSlot_Implementation(int32 SlotIndex) { ClearSlot(SlotIndex); }
+void UAPSkillQuickslotComponent::ServerClearUltimateSlot_Implementation() { ClearUltimateSlot(); }
+bool UAPSkillQuickslotComponent::AssignToSlot(int32 SlotIndex, FName SkillId)
+{
+	bool bUltimate = false;
+	if (!AssignedSkills.IsValidIndex(SlotIndex) || !IsAssignable(SkillId, bUltimate) || bUltimate) return false;
+	if (!HasOwnerAuthority()) { ServerAssignToSlot(SlotIndex, SkillId); return true; }
+	const int32 ExistingIndex = AssignedSkills.IndexOfByKey(SkillId);
+	if (ExistingIndex == SlotIndex) return true;
+	if (ExistingIndex != INDEX_NONE) AssignedSkills[ExistingIndex] = AssignedSkills[SlotIndex];
+	AssignedSkills[SlotIndex] = SkillId;
+	NotifyChanged();
+	return true;
 }
 
 AAPPlayerState* UAPSkillQuickslotComponent::GetPlayerState() const { return Cast<AAPPlayerState>(GetOwner()); }
@@ -23,6 +49,7 @@ bool UAPSkillQuickslotComponent::AssignFirstEmpty(FName SkillId)
 {
 	bool bUltimate = false;
 	if (!IsAssignable(SkillId, bUltimate)) return false;
+	if (!HasOwnerAuthority()) { ServerAssignFirstEmpty(SkillId); return true; }
 	if (bUltimate)
 	{
 		if (UltimateSkill == SkillId) return true;
@@ -37,17 +64,19 @@ bool UAPSkillQuickslotComponent::AssignFirstEmpty(FName SkillId)
 bool UAPSkillQuickslotComponent::ClearSlot(int32 SlotIndex)
 {
 	if (!AssignedSkills.IsValidIndex(SlotIndex) || AssignedSkills[SlotIndex].IsNone()) return false;
+	if (!HasOwnerAuthority()) { ServerClearSlot(SlotIndex); return true; }
 	AssignedSkills[SlotIndex] = NAME_None; NotifyChanged(); return true;
 }
 bool UAPSkillQuickslotComponent::ClearUltimateSlot()
 {
 	if (UltimateSkill.IsNone()) return false;
+	if (!HasOwnerAuthority()) { ServerClearUltimateSlot(); return true; }
 	UltimateSkill = NAME_None; NotifyChanged(); return true;
 }
 void UAPSkillQuickslotComponent::AutoAssignUnlockedSkills()
 {
 	AAPPlayerState* State = GetPlayerState();
-	if (!State) return;
+	if (!State || !HasOwnerAuthority()) return;
 	bool bChanged = false;
 	for (const FName& SkillId : State->GetAllSkillIds())
 	{
@@ -69,6 +98,7 @@ void UAPSkillQuickslotComponent::AutoAssignUnlockedSkills()
 }
 void UAPSkillQuickslotComponent::RestoreAssignedSkills(const TArray<FName>& InSkills, FName InUltimateSkill)
 {
+	if (!HasOwnerAuthority()) return;
 	AssignedSkills.Init(NAME_None, SlotCount);
 	// Drop IDs that no longer exist / are locked, ultimates in normal slots and duplicates, so stale data never blocks a slot.
 	for (int32 Index = 0; Index < FMath::Min(SlotCount, InSkills.Num()); ++Index)
@@ -96,6 +126,7 @@ void UAPSkillQuickslotComponent::RestoreAssignedSkills(const TArray<FName>& InSk
 }
 void UAPSkillQuickslotComponent::RemoveUnavailableSkills()
 {
+	if (!HasOwnerAuthority()) return;
 	bool bChanged = false;
 	bool bUltimate = false;
 	for (FName& SkillId : AssignedSkills)

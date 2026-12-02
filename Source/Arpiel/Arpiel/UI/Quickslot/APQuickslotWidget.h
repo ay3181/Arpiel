@@ -1,14 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "APQuickslotWidget.generated.h"
 class UAPQuickslotComponent;
 class UAPQuickslotSlotWidget;
 
 /** Four-slot HUD container. Add four UAPQuickslotSlotWidget children named Slot1 through Slot4. */
 UCLASS(Abstract)
-class ARPIEL_API UAPQuickslotWidget : public UUserWidget
+class ARPIEL_API UAPQuickslotWidget : public UAPUserWidget
 {
 	GENERATED_BODY()
 public:

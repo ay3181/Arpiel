@@ -61,8 +61,16 @@ bool UAPEquipmentWidget::SetAccessorySlotCount(int32 NewSlotCount)
 	return true;
 }
 
+void UAPEquipmentWidget::SetExternalEquipment(UAPEquipmentComponent* InEquipment)
+{
+	bShowsExternalEquipment = InEquipment != nullptr;
+	if (bShowsExternalEquipment) SetEquipmentComponent(InEquipment);
+	else BindOwningPlayerEquipment();
+}
+
 void UAPEquipmentWidget::BindOwningPlayerEquipment()
 {
+	if (bShowsExternalEquipment) return;
 	if (AAPPlayerState* PlayerState = GetOwningPlayer() ? GetOwningPlayer()->GetPlayerState<AAPPlayerState>() : nullptr)
 	{
 		SetEquipmentComponent(PlayerState->GetEquipment());

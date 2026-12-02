@@ -34,7 +34,6 @@ public:
 	void ZoomCamera(float Value);
 	void BeginBasicAttack(AActor* Target);
 	void SetBasicAttackInputHeld(bool bNewBasicAttackInputHeld);
-
 	/**
 	 * Network entry point used by the controller: plays the swing locally right away (prediction) and asks the
 	 * server to perform the authoritative attack (projectile + damage). On the server/standalone it does both directly.
@@ -267,9 +266,6 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat", meta = (ClampMin = "0.0"))
 	float SkillStunImmunityDuration = 2.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "1.0"))
-	float SprintSpeedMultiplier = 1.5f;
-
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "0.0"))
 	float DodgeDistance = 450.0f;
 
@@ -292,9 +288,6 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
 	bool bIsDodging = false;
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
-	bool bIsSprinting = false;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "State")
 	bool bIsCasting = false;

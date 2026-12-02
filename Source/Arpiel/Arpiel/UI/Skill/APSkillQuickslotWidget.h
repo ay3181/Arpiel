@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "APSkillQuickslotWidget.generated.h"
 class UAPSkillQuickslotComponent;
 class UAPSkillQuickslotSlotWidget;
@@ -9,7 +9,7 @@ class UProgressBar;
 
 /** HUD container. Add children named SlotA, SlotS, SlotD, SlotF, SlotQ, SlotW, SlotE, SlotR and UltimateSlot (or SlotG). */
 UCLASS(Abstract)
-class ARPIEL_API UAPSkillQuickslotWidget : public UUserWidget
+class ARPIEL_API UAPSkillQuickslotWidget : public UAPUserWidget
 {
 	GENERATED_BODY()
 public:

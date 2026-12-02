@@ -4,8 +4,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Engine/DataTable.h"
 #include "Arpiel/Item/APItemTypes.h"
-#include "Arpiel/MMO/APSocialComponent.h"
-#include "Arpiel/MMO/APTradeComponent.h"
+#include "Arpiel/MMO/Social/APSocialComponent.h"
+#include "Arpiel/MMO/Economy/APTradeComponent.h"
 #include "Arpiel/Core/APGameState.h"
 #include "APPlayerController.generated.h"
 
@@ -29,12 +29,31 @@ class AAPShopNPC;
 class UAPDungeonEntryWidget;
 class UAPDungeonReadyCheckWidget;
 class UAPPartyFinderComponent;
+class UAPPlayerContextMenuWidget;
+class UAPCharacterWidget;
+class UAPFriendRequestSendPopupWidget;
+class UAPFriendRequestReceivePopupWidget;
+class UAPWhisperWindowWidget;
+class UAPNotificationPopupWidget;
+class UAPTownMapWidget;
+class AAPTownBus;
 class ULevelStreamingDynamic;
 class AAPTreasureChest;
 class AAPLootDrop;
 class AAPZonePortal;
 class APNPCBase;
 struct FInputActionValue;
+
+/** A popup waiting for its turn (one notification popup is shown at a time). */
+struct FAPQueuedNotification
+{
+	FText Title;
+	FText Message;
+	FText AcceptLabel;
+	FText DeclineLabel;
+	float TimeoutSeconds = 0.0f;
+	TFunction<void(bool)> Callback;
+};
 
 /** Owns click-to-move and mouse camera controls for the local player. */
 UCLASS()
@@ -124,6 +143,29 @@ public:
 
 	/** Console shortcut: "Chat /p hello", "Chat /invite 이름" ... */
 	UFUNCTION(Exec) void Chat(const FString& Line);
+
+	// ---------------------------------------------------------------- Social UI (WBPs assigned in BP_PlayerController)
+	/** Right-click menu on another player (프로필 보기 / 친구추가 / 귓속말 / 거래요청 / 차단 ...), opened at the mouse. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenPlayerContextMenu(const FString& TargetName, EAPPlayerMenuContext Context);
+	/** Character window (WBP_CharacterWidget) showing another player's profile. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenPlayerProfile(AAPPlayerState* Target);
+	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenPlayerProfileByName(const FString& TargetName);
+	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenFriendRequestSendPopup(const FString& TargetName);
+	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenFriendRequestReceivePopup(const FString& FromName, const FString& Comment);
+	/** Whisper window when assigned, otherwise "/w 이름 " in the chat box. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenWhisper(const FString& TargetName);
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|Social") void ToggleUserList();
+	/** Party list filtered to a dungeon (dungeon window "파티 찾기"). */
+	UFUNCTION(BlueprintCallable, Category = "UI|MMO") void OpenPartyFinderForDungeon(FName DungeonId);
+	/** Generic popup queue (title / message / two buttons / optional auto-decline seconds). */
+	void ShowNotificationPopup(const FText& Title, const FText& Message, const FText& AcceptLabel, const FText& DeclineLabel, float TimeoutSeconds, TFunction<void(bool)> Callback);
+
+	// ---------------------------------------------------------------- Town bus
+	UFUNCTION(BlueprintCallable, Category = "UI|Town") void OpenTownMap(AAPTownBus* Bus);
+	/** Town map: warp from FromBus to the unlocked stop StopId. */
+	UFUNCTION(Server, Reliable) void ServerTravelToTownStop(AAPTownBus* FromBus, FName StopId);
+	/** Dungeon window for a whole region (map of all its dungeons). */
+	UFUNCTION(BlueprintCallable, Category = "UI|Dungeon") void OpenDungeonRegion(FName RegionId, FName InitialDungeonId, AActor* Source, TSubclassOf<UAPDungeonEntryWidget> WidgetClass);
 
 	// ---------------------------------------------------------------- Server requests
 	/** Dungeon entry window "enter" (Source = the NPC / portal it was opened from). */
@@ -337,6 +379,42 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UUserWidget> ActivePortalPopup;
 
 	UFUNCTION() void HandleInviteReceived(EAPInviteType InviteType, const FString& InviterName, const FString& Context);
+
+	// ---------------------------------------------------------------- Social UI
+	/** Right-click player menu (child of UAPPlayerContextMenuWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPPlayerContextMenuWidget> PlayerContextMenuWidgetClass;
+	/** Other player's profile (child of UAPCharacterWidget). Empty = Character Widget Class when it is a UAPCharacterWidget. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPCharacterWidget> ProfileViewWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPFriendRequestSendPopupWidget> FriendRequestSendPopupClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPFriendRequestReceivePopupWidget> FriendRequestReceivePopupClass;
+	/** Optional 1:1 whisper window (child of UAPWhisperWindowWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPWhisperWindowWidget> WhisperWindowWidgetClass;
+	/** User list window (child of UAPUserListWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPUserWidget> UserListWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> UserListAction;
+	/** Party / guild application popups and other "알림" popups (child of UAPNotificationPopupWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPNotificationPopupWidget> NotificationPopupWidgetClass;
+	/** Default town map for buses without their own (child of UAPTownMapWidget). */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Town") TSubclassOf<UAPTownMapWidget> TownMapWidgetClass;
+
+	UPROPERTY(Transient) TObjectPtr<UAPPlayerContextMenuWidget> PlayerContextMenu;
+	UPROPERTY(Transient) TObjectPtr<UAPCharacterWidget> ProfileViewWidget;
+	UPROPERTY(Transient) TObjectPtr<UAPUserWidget> FriendRequestPopup;
+	UPROPERTY(Transient) TObjectPtr<UAPWhisperWindowWidget> WhisperWindow;
+	UPROPERTY(Transient) TObjectPtr<UAPNotificationPopupWidget> NotificationPopupWidget;
+	UPROPERTY(Transient) TObjectPtr<UAPTownMapWidget> TownMapWidget;
+	TArray<FAPQueuedNotification> NotificationQueue;
+	TSet<FString> KnownPartyApplicants;
+
+	UFUNCTION() void HandlePartyApplicantsUpdated(const TArray<FAPPartyApplicant>& Applicants);
+	UFUNCTION() void HandleGuildApplicationReceived(const FString& ApplicantName, int32 ApplicantLevel);
+	UFUNCTION() void HandleFriendRequestReceived(const FString& FromName, const FString& Message);
+	void ShowNextNotificationPopup();
+	void HandleNotificationPopupClosed();
+	void ToggleUserListInput(const FInputActionValue& Value);
+	/** Right click: another player under the cursor opens the player menu. */
+	bool TryOpenPlayerMenuUnderCursor();
+	UFUNCTION(Server, Reliable) void ServerUseTownBus(AAPTownBus* Bus);
 	UFUNCTION() void HandleTradeUpdated(const FAPTradeView& View);
 	void ToggleMMOWindow(TSubclassOf<UAPUserWidget> WidgetClass);
 	void FocusChatInput(const FInputActionValue& Value);

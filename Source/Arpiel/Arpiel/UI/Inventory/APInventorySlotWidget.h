@@ -1,13 +1,13 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Input/Reply.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Arpiel/Item/APItemTypes.h"
 #include "APInventorySlotWidget.generated.h"
 class UButton; class UImage; class UTextBlock; class UTexture2D;
 DECLARE_MULTICAST_DELEGATE_TwoParams(FAPOnInventorySlotSelected,EAPItemCategory,int32);
 UCLASS(Abstract)
-class ARPIEL_API UAPInventorySlotWidget : public UUserWidget
+class ARPIEL_API UAPInventorySlotWidget : public UAPUserWidget
 { GENERATED_BODY()
 public:
 	void SetSlotData(EAPItemCategory InCategory,int32 InSlotIndex,const FAPItemSlot& InItemSlot,bool bInAvailable);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Input/Reply.h"
 #include "APQuickslotSlotWidget.generated.h"
 
@@ -12,7 +12,7 @@ class UTextBlock;
 
 /** One HUD quickslot. Bind ItemIcon, QuantityText, KeyText and CooldownText in WBP_QuickslotSlot. Right-click clears the registration. */
 UCLASS(Abstract)
-class ARPIEL_API UAPQuickslotSlotWidget : public UUserWidget
+class ARPIEL_API UAPQuickslotSlotWidget : public UAPUserWidget
 {
 	GENERATED_BODY()
 public:

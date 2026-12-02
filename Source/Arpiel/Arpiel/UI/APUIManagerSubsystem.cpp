@@ -57,6 +57,31 @@ UAPUserWidget* UAPUIManagerSubsystem::ToggleWidget(TSubclassOf<UAPUserWidget> Wi
 	return PushWidget(WidgetClass, ZOrder);
 }
 
+bool UAPUIManagerSubsystem::CloseWidget(UAPUserWidget* Widget)
+{
+	return RemoveWidgetFromStack(Widget, true);
+}
+
+UAPUserWidget* UAPUIManagerSubsystem::OpenWidget(TSubclassOf<UAPUserWidget> WidgetClass, const int32 ZOrder)
+{
+	if (!WidgetClass) return nullptr;
+	if (UAPUserWidget* ExistingWidget = FindOpenWidget(WidgetClass)) return ExistingWidget;
+	return PushWidget(WidgetClass, ZOrder);
+}
+
+void UAPUIManagerSubsystem::SaveWindowOffset(const UClass* WidgetClass, const FVector2D& Offset)
+{
+	if (WidgetClass) SavedWindowOffsets.Add(WidgetClass->GetFName(), Offset);
+}
+
+bool UAPUIManagerSubsystem::GetSavedWindowOffset(const UClass* WidgetClass, FVector2D& OutOffset) const
+{
+	const FVector2D* Found = WidgetClass ? SavedWindowOffsets.Find(WidgetClass->GetFName()) : nullptr;
+	if (!Found) return false;
+	OutOffset = *Found;
+	return true;
+}
+
 bool UAPUIManagerSubsystem::RequestPopWidget()
 {
 	CleanInvalidWidgetsFromStack();

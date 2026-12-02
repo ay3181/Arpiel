@@ -16,6 +16,8 @@ class ARPIEL_API UAPCharacterStatsWidget : public UAPUserWidget
 
 public:
 	UFUNCTION(BlueprintCallable, Category = "Character|Stats") void RefreshStats();
+	/** Another player's stats (null = mine). */
+	UFUNCTION(BlueprintCallable, Category = "Character|Stats") void SetViewedPlayer(AAPPlayerState* InPlayer);
 
 protected:
 	virtual void NativeConstruct() override;
@@ -36,4 +38,5 @@ private:
 	void HandleStatChanged(const FOnAttributeChangeData& ChangeData);
 	UPROPERTY(Transient) TObjectPtr<AAPPlayerState> PlayerState;
 	TArray<FDelegateHandle> AttributeChangedHandles;
+	TWeakObjectPtr<AAPPlayerState> ViewedPlayer;
 };

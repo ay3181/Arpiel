@@ -86,6 +86,7 @@ private:
 	TMap<TWeakObjectPtr<APlayerController>, FAPPendingLogin> PendingLogins;
 	TMap<TWeakObjectPtr<AController>, FTimerHandle> RespawnTimers;
 	TMap<TWeakObjectPtr<AController>, FVector> DeathLocations;
+	TMap<TWeakObjectPtr<AController>, FVector> PendingLoginLocations;
 	TSet<TWeakObjectPtr<APlayerController>> ReturnToTownVotes;
 	FTimerHandle AutosaveTimer;
 	bool bSavedForTravel = false;

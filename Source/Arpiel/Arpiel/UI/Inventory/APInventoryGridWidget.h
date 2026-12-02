@@ -1,12 +1,12 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Arpiel/Item/APItemTypes.h"
 #include "APInventoryGridWidget.generated.h"
 class UAPInventoryComponent; class UAPInventorySlotWidget; class UButton; class UTextBlock; class UUniformGridPanel;
 DECLARE_MULTICAST_DELEGATE_TwoParams(FAPOnInventoryGridSlotSelected,EAPItemCategory,int32);
 UCLASS(Abstract)
-class ARPIEL_API UAPInventoryGridWidget : public UUserWidget
+class ARPIEL_API UAPInventoryGridWidget : public UAPUserWidget
 { GENERATED_BODY()
 public:
 	void SetInventoryComponent(UAPInventoryComponent* InInventory);

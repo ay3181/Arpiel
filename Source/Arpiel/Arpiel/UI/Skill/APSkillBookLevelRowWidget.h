@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "APSkillBookLevelRowWidget.generated.h"
 
 class UAPSkillBookSlotWidget;
@@ -10,7 +10,7 @@ class UTextBlock;
 
 /** One scrollable skill-book row: required level at left, then Active and Passive skill areas. */
 UCLASS(Abstract)
-class ARPIEL_API UAPSkillBookLevelRowWidget : public UUserWidget
+class ARPIEL_API UAPSkillBookLevelRowWidget : public UAPUserWidget
 {
 	GENERATED_BODY()
 public:

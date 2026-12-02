@@ -21,7 +21,7 @@ void UAPCharacterStatsWidget::NativeDestruct()
 void UAPCharacterStatsWidget::BindPlayerState()
 {
 	UnbindPlayerState();
-	PlayerState = GetOwningPlayerState<AAPPlayerState>();
+	PlayerState = ViewedPlayer.IsValid() ? ViewedPlayer.Get() : GetOwningPlayerState<AAPPlayerState>();
 	if (!PlayerState) return;
 	if (UAbilitySystemComponent* AbilitySystem = PlayerState->GetAbilitySystemComponent())
 	{
@@ -30,6 +30,13 @@ void UAPCharacterStatsWidget::BindPlayerState()
 			AttributeChangedHandles.Add(AbilitySystem->GetGameplayAttributeValueChangeDelegate(Attribute).AddUObject(this, &ThisClass::HandleStatChanged));
 		}
 	}
+}
+
+void UAPCharacterStatsWidget::SetViewedPlayer(AAPPlayerState* InPlayer)
+{
+	ViewedPlayer = InPlayer;
+	BindPlayerState();
+	RefreshStats();
 }
 
 void UAPCharacterStatsWidget::UnbindPlayerState()

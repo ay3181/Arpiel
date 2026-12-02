@@ -6,8 +6,8 @@
 #include "Arpiel/Gameplay/APProgression.h"
 #include "Arpiel/Gameplay/APSkillData.h"
 #include "Arpiel/Character/Player/PlayerCharacterData.h"
-#include "Arpiel/MMO/APDungeonTypes.h"
-#include "Arpiel/MMO/APSaveTypes.h"
+#include "Arpiel/MMO/Dungeon/APDungeonTypes.h"
+#include "Arpiel/MMO/Persistence/APSaveTypes.h"
 #include "APPlayerState.generated.h"
 
 class AActor;

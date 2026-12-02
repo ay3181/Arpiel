@@ -4,7 +4,7 @@
 #include "Engine/GameInstance.h"
 #include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Arpiel/Item/APItemTypes.h"
-#include "Arpiel/MMO/APDungeonTypes.h"
+#include "Arpiel/MMO/Dungeon/APDungeonTypes.h"
 #include "APGameInstance.generated.h"
 
 class AAPPlayerState;

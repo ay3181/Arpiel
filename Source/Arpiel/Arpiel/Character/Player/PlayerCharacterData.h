@@ -65,6 +65,18 @@ struct ARPIEL_API FPlayerCharacterDataRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
 	TSoftObjectPtr<UTexture2D> CertificatePortrait;
 
+	/** Head shot (party frames on the game screen, small profile icons). Falls back to Portrait. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	TSoftObjectPtr<UTexture2D> HeadPortrait;
+
+	/** Class weapon picture used as the class icon (user list, friends, guild members). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	TSoftObjectPtr<UTexture2D> WeaponIcon;
+
+	/** Fill / background picture of this class's ultimate gauge progress bar. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
+	TSoftObjectPtr<UTexture2D> UltimateGaugeImage;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Character|UI")
 	FText ClassDisplayName;
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Input/Reply.h"
 #include "APSkillQuickslotSlotWidget.generated.h"
 
@@ -12,7 +12,7 @@ class UTextBlock;
 
 /** One normal or ultimate skill quickslot. The ultimate gauge is displayed by the parent quickslot widget. */
 UCLASS(Abstract)
-class ARPIEL_API UAPSkillQuickslotSlotWidget : public UUserWidget
+class ARPIEL_API UAPSkillQuickslotSlotWidget : public UAPUserWidget
 {
 	GENERATED_BODY()
 public:

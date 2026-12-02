@@ -6,6 +6,7 @@
 
 class UImage;
 class UTextBlock;
+class AAPPlayerState;
 
 /** Displays player identity/profile values that persist in the GameInstance. */
 UCLASS(Abstract, Blueprintable)
@@ -15,6 +16,8 @@ class ARPIEL_API UAPCharacterProfileWidget : public UAPUserWidget
 
 public:
 	UFUNCTION(BlueprintCallable, Category = "Character|Profile") void RefreshProfile();
+	/** Another player's profile (null = mine). */
+	UFUNCTION(BlueprintCallable, Category = "Character|Profile") void SetViewedPlayer(AAPPlayerState* InPlayer);
 
 protected:
 	virtual void NativeConstruct() override;
@@ -27,4 +30,5 @@ protected:
 
 private:
 	void HandleProfileChanged();
+	TWeakObjectPtr<AAPPlayerState> ViewedPlayer;
 };

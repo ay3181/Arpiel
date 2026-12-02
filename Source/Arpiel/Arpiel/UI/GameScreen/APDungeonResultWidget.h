@@ -7,6 +7,8 @@
 
 class UTextBlock;
 class UButton;
+class UPanelWidget;
+class UAPItemIconWidget;
 
 /** C++ base for the right-side dungeon result WBP. Layout and art belong to the WBP. */
 UCLASS(Abstract, Blueprintable)
@@ -55,6 +57,10 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> ClearRewardText;
 	/** Optional button named TownButton. Its click calls ReturnToTown automatically. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> TownButton;
+	/** Panel (UniformGridPanel / WrapBox ...) for the reward item icons (Result.RewardItems). */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPanelWidget> RewardItemPanel;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dungeon|Result") TSubclassOf<UAPItemIconWidget> RewardItemWidgetClass;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dungeon|Result", meta = (ClampMin = "1")) int32 RewardItemColumns = 6;
 
 private:
 	UFUNCTION() void HandleTownButtonClicked();

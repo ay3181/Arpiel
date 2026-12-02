@@ -1,12 +1,12 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Arpiel/Item/APItemTypes.h"
 #include "APInventoryTabWidget.generated.h"
 class UButton; class UTextBlock;
 DECLARE_MULTICAST_DELEGATE_OneParam(FAPOnInventoryTabSelected,EAPItemCategory);
 UCLASS(Abstract)
-class ARPIEL_API UAPInventoryTabWidget : public UUserWidget
+class ARPIEL_API UAPInventoryTabWidget : public UAPUserWidget
 { GENERATED_BODY()
 public:
 	UFUNCTION(BlueprintCallable,Category="Inventory") void SetSelected(bool bInSelected);

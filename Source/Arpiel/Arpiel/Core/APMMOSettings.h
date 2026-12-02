@@ -35,6 +35,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Session")
 	FString GuildSaveSlotName = TEXT("APGuilds");
 
+	/** Friend requests, block lists, unlocked bus stops and the last known profile of every character. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Session")
+	FString SocialSaveSlotName = TEXT("APSocial");
+
 	// ---------------------------------------------------------------- Death
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Death", meta = (ClampMin = "0.0"))
 	float RespawnDelay = 5.0f;
@@ -77,8 +81,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Party", meta = (ClampMin = "0.0"))
 	float PartyExpBonusPerMember = 0.1f;
 
+	/** Party / guild / trade popups are declined automatically after this many seconds. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Party", meta = (ClampMin = "1.0"))
-	float InviteTimeoutSeconds = 30.0f;
+	float InviteTimeoutSeconds = 10.0f;
 
 	// ---------------------------------------------------------------- Guild
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Guild", meta = (ClampMin = "2"))
@@ -86,6 +91,17 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Guild", meta = (ClampMin = "0"))
 	int32 GuildCreationCost = 1000;
+
+	/** Extra member slots per guild level above 1 (max members = MaxGuildMembers + (Level - 1) x this). */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Guild", meta = (ClampMin = "0"))
+	int32 GuildMembersPerLevel = 5;
+
+	/** Contribution needed for the next guild level = this x current level. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Guild", meta = (ClampMin = "1"))
+	int32 GuildExperiencePerLevel = 1000;
+
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Guild", meta = (ClampMin = "1"))
+	int32 MaxGuildLevel = 10;
 
 	// ---------------------------------------------------------------- Friends
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Friends", meta = (ClampMin = "1"))
@@ -145,6 +161,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon", meta = (ClampMin = "0", ClampMax = "23"))
 	int32 DailyResetHour = 0;
 
+	/** Region rows (FAPDungeonRegionRow): name, introduction and the region map WBP of the dungeon entry window. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon", meta = (RequiredAssetDataTags = "RowStructure=/Script/Arpiel.APDungeonRegionRow"))
+	TSoftObjectPtr<UDataTable> DungeonRegionTable;
+
 	/** Party entry: seconds the members have to accept the ready check. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Dungeon", meta = (ClampMin = "5.0"))
 	float DungeonReadyCheckSeconds = 20.0f;
@@ -178,4 +198,9 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Shop", meta = (ClampMin = "0.0"))
 	float ShopRange = 400.0f;
+
+	// ---------------------------------------------------------------- Town travel (bus)
+	/** Bus stops (FAPTownStopRow, row name = stop id = AAPTownBus::StopId). */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Town Travel", meta = (RequiredAssetDataTags = "RowStructure=/Script/Arpiel.APTownStopRow"))
+	TSoftObjectPtr<UDataTable> TownStopTable;
 };

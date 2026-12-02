@@ -2,7 +2,7 @@
 
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Core/APGameState.h"
-#include "Arpiel/MMO/APInstanceSubsystem.h"
+#include "Arpiel/MMO/Dungeon/APInstanceSubsystem.h"
 #include "Components/SceneComponent.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/World.h"

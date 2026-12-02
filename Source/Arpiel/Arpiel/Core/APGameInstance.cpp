@@ -13,7 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/CoreDelegates.h"
 #include "UObject/ConstructorHelpers.h"
-#include "Arpiel/MMO/APMMOLibrary.h"
+#include "Arpiel/MMO/Core/APMMOLibrary.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Kismet/GameplayStatics.h"

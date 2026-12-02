@@ -30,22 +30,35 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "Arpiel/Core/APGameMode.h"
-#include "Arpiel/MMO/APChatComponent.h"
-#include "Arpiel/MMO/APLootDrop.h"
-#include "Arpiel/MMO/APQuestComponent.h"
-#include "Arpiel/MMO/APShopNPC.h"
-#include "Arpiel/MMO/APDungeonNPC.h"
-#include "Arpiel/MMO/APInstanceSubsystem.h"
-#include "Arpiel/MMO/APPartyFinderComponent.h"
+#include "Arpiel/MMO/Social/APChatComponent.h"
+#include "Arpiel/MMO/Economy/APLootDrop.h"
+#include "Arpiel/MMO/Progression/APQuestComponent.h"
+#include "Arpiel/MMO/Economy/APShopNPC.h"
+#include "Arpiel/MMO/Dungeon/APDungeonNPC.h"
+#include "Arpiel/MMO/Dungeon/APInstanceSubsystem.h"
+#include "Arpiel/MMO/Party/APPartyFinderComponent.h"
 #include "Engine/LevelStreamingDynamic.h"
-#include "Arpiel/MMO/UI/APDungeonWidgets.h"
-#include "Arpiel/MMO/APZonePortal.h"
-#include "Arpiel/MMO/APMMOLibrary.h"
-#include "Arpiel/MMO/UI/APChatWidget.h"
-#include "Arpiel/MMO/UI/APRespawnWidget.h"
-#include "Arpiel/MMO/UI/APTradeWidget.h"
-#include "Arpiel/MMO/UI/APShopWidget.h"
-#include "Arpiel/MMO/UI/APInvitePopupWidget.h"
+#include "Arpiel/MMO/UI/Dungeon/APDungeonWidgets.h"
+#include "Arpiel/MMO/World/APZonePortal.h"
+#include "Arpiel/MMO/Core/APMMOLibrary.h"
+#include "Arpiel/MMO/UI/Chat/APChatWidget.h"
+#include "Arpiel/MMO/UI/Dungeon/APRespawnWidget.h"
+#include "Arpiel/MMO/UI/Economy/APTradeWidget.h"
+#include "Arpiel/MMO/UI/Economy/APShopWidget.h"
+#include "Arpiel/MMO/UI/Social/APInvitePopupWidget.h"
+#include "Arpiel/MMO/UI/Social/APPlayerContextMenuWidget.h"
+#include "Arpiel/MMO/UI/Social/APFriendRequestPopups.h"
+#include "Arpiel/MMO/UI/Chat/APWhisperWindowWidget.h"
+#include "Arpiel/MMO/UI/Party/APPartyFinderWidget.h"
+#include "Arpiel/MMO/UI/World/APTownMapWidget.h"
+#include "Arpiel/MMO/Social/APSocialDirectorySubsystem.h"
+#include "Arpiel/MMO/World/APTownBus.h"
+#include "Arpiel/MMO/World/APTownTypes.h"
+#include "Arpiel/UI/Character/APCharacterWidget.h"
+#include "Arpiel/UI/Common/APNotificationPopupWidget.h"
+#include "Arpiel/Core/APMMOSettings.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+
 AAPPlayerController::AAPPlayerController()
 {
 	bShowMouseCursor = true;
@@ -111,6 +124,15 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	DungeonReadyCheckWidgetClass = Source.DungeonReadyCheckWidgetClass;
 	PartyFinderWidgetClass = Source.PartyFinderWidgetClass;
 	PartyFinderAction = Source.PartyFinderAction;
+	PlayerContextMenuWidgetClass = Source.PlayerContextMenuWidgetClass;
+	ProfileViewWidgetClass = Source.ProfileViewWidgetClass;
+	FriendRequestSendPopupClass = Source.FriendRequestSendPopupClass;
+	FriendRequestReceivePopupClass = Source.FriendRequestReceivePopupClass;
+	WhisperWindowWidgetClass = Source.WhisperWindowWidgetClass;
+	UserListWidgetClass = Source.UserListWidgetClass;
+	UserListAction = Source.UserListAction;
+	NotificationPopupWidgetClass = Source.NotificationPopupWidgetClass;
+	TownMapWidgetClass = Source.TownMapWidgetClass;
 }
 
 void AAPPlayerController::BeginPlay()
@@ -119,8 +141,14 @@ void AAPPlayerController::BeginPlay()
 
 	if (IsLocalController())
 	{
-		if (SocialComponent) SocialComponent->OnInviteReceived.AddUniqueDynamic(this, &ThisClass::HandleInviteReceived);
+		if (SocialComponent)
+		{
+			SocialComponent->OnInviteReceived.AddUniqueDynamic(this, &ThisClass::HandleInviteReceived);
+			SocialComponent->OnGuildApplicationReceived.AddUniqueDynamic(this, &ThisClass::HandleGuildApplicationReceived);
+			SocialComponent->OnFriendRequestReceived.AddUniqueDynamic(this, &ThisClass::HandleFriendRequestReceived);
+		}
 		if (TradeComponent) TradeComponent->OnTradeUpdated.AddUniqueDynamic(this, &ThisClass::HandleTradeUpdated);
+		if (PartyFinderComponent) PartyFinderComponent->OnApplicantsUpdated.AddUniqueDynamic(this, &ThisClass::HandlePartyApplicantsUpdated);
 	}
 
 	if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem =
@@ -169,7 +197,9 @@ void AAPPlayerController::HandleInstanceChanged()
 
 void AAPPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	const TArray<UUserWidget*> OwnedWidgets = { ChatWidget.Get(), RespawnWidget.Get(), TradeWidget.Get(), ShopWidget.Get(), InvitePopupWidget.Get(), ActivePortalPopup.Get(), DungeonEntryWidget.Get(), DungeonReadyCheckWidget.Get() };
+	const TArray<UUserWidget*> OwnedWidgets = { ChatWidget.Get(), RespawnWidget.Get(), TradeWidget.Get(), ShopWidget.Get(), InvitePopupWidget.Get(), ActivePortalPopup.Get(), DungeonEntryWidget.Get(), DungeonReadyCheckWidget.Get(),
+		PlayerContextMenu.Get(), ProfileViewWidget.Get(), FriendRequestPopup.Get(), WhisperWindow.Get(), NotificationPopupWidget.Get(), TownMapWidget.Get() };
+	NotificationQueue.Reset();
 	if (AAPPlayerState* Previous = BoundPlayerState.Get()) Previous->OnInstanceChanged.Remove(InstanceChangedHandle);
 	for (UUserWidget* Widget : OwnedWidgets)
 	{
@@ -306,6 +336,7 @@ void AAPPlayerController::SetupInputComponent()
 	if (FriendsWindowAction) EnhancedInputComponent->BindAction(FriendsWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleFriendsWindowInput);
 	if (QuestLogAction) EnhancedInputComponent->BindAction(QuestLogAction, ETriggerEvent::Started, this, &ThisClass::ToggleQuestLogInput);
 	if (PartyFinderAction) EnhancedInputComponent->BindAction(PartyFinderAction, ETriggerEvent::Started, this, &ThisClass::TogglePartyFinderInput);
+	if (UserListAction) EnhancedInputComponent->BindAction(UserListAction, ETriggerEvent::Started, this, &ThisClass::ToggleUserListInput);
 }
 
 void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
@@ -350,6 +381,12 @@ void AAPPlayerController::InteractWithTreasureChest()
 		return;
 	}
 
+	// Right click on another player: player menu (profile / friend / whisper / trade / block).
+	if (TryOpenPlayerMenuUnderCursor())
+	{
+		return;
+	}
+
 	if (const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()); PlayerCharacter && !PlayerCharacter->CanMove())
 	{
 		return;
@@ -368,6 +405,11 @@ void AAPPlayerController::Interact(AActor* Target)
 	if (!IsLocalController() || !IsValid(Target) || !PlayerPawn || Target == PlayerPawn || IsAimingSkill()) return;
 	if (const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(PlayerPawn); PlayerCharacter && !PlayerCharacter->CanMove()) return;
 
+	if (const APlayerCharacter* OtherPlayer = Cast<APlayerCharacter>(Target))
+	{
+		if (const AAPPlayerState* OtherState = OtherPlayer->GetPlayerState<AAPPlayerState>()) OpenPlayerContextMenu(OtherState->GetCharacterName(), EAPPlayerMenuContext::World);
+		return;
+	}
 	if (APNPCBase* NPC = Cast<APNPCBase>(Target))
 	{
 		if (!NPC->Interact(PlayerPawn)) return;
@@ -376,7 +418,19 @@ void AAPPlayerController::Interact(AActor* Target)
 			if (UAPQuestComponent* Quests = APState->GetQuests()) Quests->NotifyTalkedTo(NPC);
 		}
 		if (AAPShopNPC* Shop = Cast<AAPShopNPC>(NPC)) OpenShop(Shop);
-		if (AAPDungeonNPC* DungeonNpc = Cast<AAPDungeonNPC>(NPC)) OpenDungeonEntry(DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
+		if (AAPDungeonNPC* DungeonNpc = Cast<AAPDungeonNPC>(NPC))
+		{
+			if (!DungeonNpc->RegionId.IsNone()) OpenDungeonRegion(DungeonNpc->RegionId, DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
+			else OpenDungeonEntry(DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
+		}
+		return;
+	}
+	if (AAPTownBus* Bus = Cast<AAPTownBus>(Target))
+	{
+		// Reaching the stop unlocks it; the map then warps to any unlocked stop.
+		if (!Bus->CanInteract(PlayerPawn)) return;
+		ServerUseTownBus(Bus);
+		OpenTownMap(Bus);
 		return;
 	}
 	if (AAPZonePortal* Portal = Cast<AAPZonePortal>(Target))
@@ -1110,6 +1164,8 @@ void AAPPlayerController::ToggleFriendsWindow() { ToggleMMOWindow(FriendsWidgetC
 void AAPPlayerController::ToggleQuestLog() { ToggleMMOWindow(QuestLogWidgetClass); }
 void AAPPlayerController::TogglePartyFinder() { ToggleMMOWindow(PartyFinderWidgetClass); }
 void AAPPlayerController::TogglePartyFinderInput(const FInputActionValue&) { TogglePartyFinder(); }
+void AAPPlayerController::ToggleUserList() { ToggleMMOWindow(UserListWidgetClass); }
+void AAPPlayerController::ToggleUserListInput(const FInputActionValue&) { ToggleUserList(); }
 void AAPPlayerController::FocusChatInput(const FInputActionValue&) { FocusChat(); }
 void AAPPlayerController::TogglePartyWindowInput(const FInputActionValue&) { TogglePartyWindow(); }
 void AAPPlayerController::ToggleGuildWindowInput(const FInputActionValue&) { ToggleGuildWindow(); }
@@ -1346,5 +1402,272 @@ void AAPPlayerController::HandleTradeUpdated(const FAPTradeView& View)
 	else if (IsValid(TradeWidget))
 	{
 		TradeWidget->RemoveFromParent();
+	}
+}
+
+// ================================================================== social UI
+
+bool AAPPlayerController::TryOpenPlayerMenuUnderCursor()
+{
+	if (!IsLocalController() || !PlayerContextMenuWidgetClass) return false;
+	TArray<TEnumAsByte<EObjectTypeQuery>> ObjectTypes;
+	ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
+	FHitResult PawnHit;
+	if (!GetHitResultUnderCursorForObjects(ObjectTypes, false, PawnHit)) return false;
+	const APlayerCharacter* OtherPlayer = Cast<APlayerCharacter>(PawnHit.GetActor());
+	if (!OtherPlayer || OtherPlayer == GetPawn()) return false;
+	const AAPPlayerState* OtherState = OtherPlayer->GetPlayerState<AAPPlayerState>();
+	if (!OtherState) return false;
+	OpenPlayerContextMenu(OtherState->GetCharacterName(), EAPPlayerMenuContext::World);
+	return true;
+}
+
+void AAPPlayerController::OpenPlayerContextMenu(const FString& TargetName, EAPPlayerMenuContext Context)
+{
+	if (!IsLocalController() || !PlayerContextMenuWidgetClass || TargetName.IsEmpty()) return;
+	if (const AAPPlayerState* Self = GetPlayerState<AAPPlayerState>(); Self && UAPMMOLibrary::NamesMatch(Self->GetCharacterName(), TargetName)) return;
+	if (IsValid(PlayerContextMenu)) PlayerContextMenu->RemoveFromParent();
+	PlayerContextMenu = CreateWidget<UAPPlayerContextMenuWidget>(this, PlayerContextMenuWidgetClass);
+	if (!IsValid(PlayerContextMenu)) return;
+	PlayerContextMenu->AddToViewport(PopupZOrder + 5);
+	PlayerContextMenu->SetAlignmentInViewport(FVector2D::ZeroVector);
+	PlayerContextMenu->SetPositionInViewport(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), false);
+	PlayerContextMenu->SetTarget(TargetName, Context);
+}
+
+void AAPPlayerController::OpenPlayerProfileByName(const FString& TargetName)
+{
+	AAPPlayerState* Target = UAPMMOLibrary::FindPlayerByName(this, TargetName);
+	if (!Target)
+	{
+		UAPChatComponent::SendSystemMessage(this, TEXT("접속 중인 캐릭터의 프로필만 볼 수 있습니다."));
+		return;
+	}
+	OpenPlayerProfile(Target);
+}
+
+void AAPPlayerController::OpenPlayerProfile(AAPPlayerState* Target)
+{
+	if (!IsLocalController() || !Target) return;
+	if (Target == GetPlayerState<AAPPlayerState>()) { OpenCharacterWindow(); return; }
+	TSubclassOf<UAPCharacterWidget> WidgetClass = ProfileViewWidgetClass;
+	if (!WidgetClass && CharacterWidgetClass && CharacterWidgetClass->IsChildOf(UAPCharacterWidget::StaticClass())) WidgetClass = *CharacterWidgetClass;
+	if (!WidgetClass)
+	{
+		UAPChatComponent::SendSystemMessage(this, TEXT("[UI] 프로필 창(Profile View Widget Class)이 지정되지 않았습니다."));
+		return;
+	}
+	if (IsValid(ProfileViewWidget)) ProfileViewWidget->RemoveFromParent();
+	ProfileViewWidget = CreateWidget<UAPCharacterWidget>(this, WidgetClass);
+	if (!IsValid(ProfileViewWidget)) return;
+	ProfileViewWidget->AddToViewport(CharacterWindowZOrder + 1);
+	ProfileViewWidget->SetViewedPlayer(Target);
+}
+
+void AAPPlayerController::OpenFriendRequestSendPopup(const FString& TargetName)
+{
+	if (!IsLocalController() || TargetName.TrimStartAndEnd().IsEmpty()) return;
+	if (!FriendRequestSendPopupClass)
+	{
+		// No popup assigned: send the request straight away.
+		if (SocialComponent) SocialComponent->SendFriendRequest(TargetName, FString());
+		return;
+	}
+	if (IsValid(FriendRequestPopup)) FriendRequestPopup->RemoveFromParent();
+	UAPFriendRequestSendPopupWidget* Popup = CreateWidget<UAPFriendRequestSendPopupWidget>(this, FriendRequestSendPopupClass);
+	FriendRequestPopup = Popup;
+	if (!Popup) return;
+	Popup->AddToViewport(PopupZOrder);
+	Popup->SetTargetName(TargetName);
+}
+
+void AAPPlayerController::OpenFriendRequestReceivePopup(const FString& FromName, const FString& Comment)
+{
+	if (!IsLocalController() || !FriendRequestReceivePopupClass) return;
+	if (IsValid(FriendRequestPopup)) FriendRequestPopup->RemoveFromParent();
+	UAPFriendRequestReceivePopupWidget* Popup = CreateWidget<UAPFriendRequestReceivePopupWidget>(this, FriendRequestReceivePopupClass);
+	FriendRequestPopup = Popup;
+	if (!Popup) return;
+	Popup->AddToViewport(PopupZOrder);
+	Popup->SetRequest(FromName, Comment);
+}
+
+void AAPPlayerController::OpenWhisper(const FString& TargetName)
+{
+	if (!IsLocalController() || TargetName.IsEmpty()) return;
+	if (WhisperWindowWidgetClass)
+	{
+		if (!IsValid(WhisperWindow) || !WhisperWindow->IsInViewport())
+		{
+			WhisperWindow = CreateWidget<UAPWhisperWindowWidget>(this, WhisperWindowWidgetClass);
+			if (IsValid(WhisperWindow)) WhisperWindow->AddToViewport(MMOWindowZOrder);
+		}
+		if (IsValid(WhisperWindow)) WhisperWindow->SetPartner(TargetName);
+		return;
+	}
+	if (IsValid(ChatWidget)) ChatWidget->StartWhisper(TargetName);
+}
+
+void AAPPlayerController::OpenPartyFinderForDungeon(FName DungeonId)
+{
+	UAPUIManagerSubsystem* UIManager = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (!UIManager || !PartyFinderWidgetClass) return;
+	if (UAPPartyFinderWidget* Finder = Cast<UAPPartyFinderWidget>(UIManager->OpenWidget(PartyFinderWidgetClass, MMOWindowZOrder)))
+	{
+		Finder->SetDungeonFilter(DungeonId);
+		Finder->SetTab(0);
+	}
+}
+
+void AAPPlayerController::ShowNotificationPopup(const FText& Title, const FText& Message, const FText& AcceptLabel, const FText& DeclineLabel, float TimeoutSeconds, TFunction<void(bool)> Callback)
+{
+	if (!IsLocalController() || !NotificationPopupWidgetClass) return;
+	FAPQueuedNotification& Entry = NotificationQueue.AddDefaulted_GetRef();
+	Entry.Title = Title;
+	Entry.Message = Message;
+	Entry.AcceptLabel = AcceptLabel;
+	Entry.DeclineLabel = DeclineLabel;
+	Entry.TimeoutSeconds = TimeoutSeconds;
+	Entry.Callback = MoveTemp(Callback);
+	if (!IsValid(NotificationPopupWidget) || !NotificationPopupWidget->IsWaitingForAnswer()) ShowNextNotificationPopup();
+}
+
+void AAPPlayerController::ShowNextNotificationPopup()
+{
+	if (NotificationQueue.IsEmpty() || !NotificationPopupWidgetClass) return;
+	if (!IsValid(NotificationPopupWidget))
+	{
+		NotificationPopupWidget = CreateWidget<UAPNotificationPopupWidget>(this, NotificationPopupWidgetClass);
+		if (!IsValid(NotificationPopupWidget)) return;
+		NotificationPopupWidget->OnPopupClosed.AddUObject(this, &ThisClass::HandleNotificationPopupClosed);
+	}
+	FAPQueuedNotification Entry = MoveTemp(NotificationQueue[0]);
+	NotificationQueue.RemoveAt(0);
+	if (!NotificationPopupWidget->IsInViewport()) NotificationPopupWidget->AddToViewport(PopupZOrder);
+	NotificationPopupWidget->ShowNotification(Entry.Title, Entry.Message, Entry.AcceptLabel, Entry.DeclineLabel, Entry.TimeoutSeconds, MoveTemp(Entry.Callback));
+}
+
+void AAPPlayerController::HandleNotificationPopupClosed()
+{
+	ShowNextNotificationPopup();
+}
+
+void AAPPlayerController::HandlePartyApplicantsUpdated(const TArray<FAPPartyApplicant>& Applicants)
+{
+	TSet<FString> Current;
+	for (const FAPPartyApplicant& Applicant : Applicants)
+	{
+		Current.Add(Applicant.Name);
+		if (KnownPartyApplicants.Contains(Applicant.Name)) continue;
+		const FString ApplicantName = Applicant.Name;
+		TWeakObjectPtr<UAPPartyFinderComponent> WeakFinder(PartyFinderComponent.Get());
+		ShowNotificationPopup(
+			NSLOCTEXT("Party", "ApplicationTitle", "파티 가입 신청"),
+			FText::FromString(FString::Printf(TEXT("%s(LV.%d) 님이 파티 가입을 신청했습니다."), *Applicant.Name, Applicant.Level)),
+			NSLOCTEXT("Party", "Accept", "수락"), NSLOCTEXT("Party", "Decline", "거절"),
+			GetDefault<UAPMMOSettings>()->InviteTimeoutSeconds,
+			[WeakFinder, ApplicantName](bool bAccept)
+			{
+				if (UAPPartyFinderComponent* Finder = WeakFinder.Get()) Finder->RespondToApplicant(ApplicantName, bAccept);
+			});
+	}
+	KnownPartyApplicants = MoveTemp(Current);
+}
+
+void AAPPlayerController::HandleGuildApplicationReceived(const FString& ApplicantName, int32 ApplicantLevel)
+{
+	TWeakObjectPtr<UAPSocialComponent> WeakSocial(SocialComponent.Get());
+	if (!NotificationPopupWidgetClass) return;
+	ShowNotificationPopup(
+		NSLOCTEXT("Guild", "ApplicationTitle", "길드 가입 신청"),
+		FText::FromString(FString::Printf(TEXT("%s(LV.%d) 님이 길드 가입을 요청했습니다."), *ApplicantName, ApplicantLevel)),
+		NSLOCTEXT("Guild", "Accept", "수락"), NSLOCTEXT("Guild", "Decline", "거절"),
+		GetDefault<UAPMMOSettings>()->InviteTimeoutSeconds,
+		[WeakSocial, ApplicantName](bool bAccept)
+		{
+			if (UAPSocialComponent* Social = WeakSocial.Get()) Social->RespondToGuildApplication(ApplicantName, bAccept);
+		});
+}
+
+void AAPPlayerController::HandleFriendRequestReceived(const FString& FromName, const FString& Message)
+{
+	UAPChatComponent::SendSystemMessage(this, FString::Printf(TEXT("%s 님으로부터 친구 요청이 도착했습니다. (친구창 > 받은 친구 요청)"), *FromName));
+}
+
+// ================================================================== town bus
+
+void AAPPlayerController::OpenTownMap(AAPTownBus* Bus)
+{
+	if (!IsLocalController() || !Bus) return;
+	const TSubclassOf<UAPTownMapWidget> WidgetClass = Bus->TownMapWidgetClass ? Bus->TownMapWidgetClass : TownMapWidgetClass;
+	if (!WidgetClass)
+	{
+		UAPChatComponent::SendSystemMessage(this, TEXT("[버스] 마을 지도(Town Map Widget Class)가 지정되지 않았습니다."));
+		return;
+	}
+	if (IsValid(TownMapWidget)) TownMapWidget->RemoveFromParent();
+	TownMapWidget = CreateWidget<UAPTownMapWidget>(this, WidgetClass);
+	if (!IsValid(TownMapWidget)) return;
+	TownMapWidget->AddToViewport(MMOWindowZOrder);
+	TownMapWidget->SetCurrentBus(Bus);
+}
+
+void AAPPlayerController::ServerUseTownBus_Implementation(AAPTownBus* Bus)
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	if (!APState || !IsValid(Bus) || Bus->StopId.IsNone() || !Bus->CanInteract(GetPawn())) return;
+	UAPSocialDirectorySubsystem* Directory = UAPSocialDirectorySubsystem::Get(this);
+	if (Directory && Directory->UnlockTownStop(APState, Bus->StopId))
+	{
+		FAPTownStopRow Row;
+		const FString StopName = UAPTownLibrary::GetTownStopRow(Bus->StopId, Row) ? Row.DisplayName.ToString() : Bus->StopId.ToString();
+		UAPMMOLibrary::Notify(APState, FString::Printf(TEXT("[버스] '%s' 정류장이 열렸습니다. 이제 지도에서 이곳으로 이동할 수 있습니다."), *StopName));
+	}
+}
+
+void AAPPlayerController::ServerTravelToTownStop_Implementation(AAPTownBus* FromBus, FName StopId)
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	if (!APState || !GetPawn() || StopId.IsNone()) return;
+	if (!IsValid(FromBus) || !FromBus->CanInteract(GetPawn())) { UAPMMOLibrary::Notify(APState, TEXT("버스 정류장 근처에서만 이동할 수 있습니다.")); return; }
+	UAPSocialDirectorySubsystem* Directory = UAPSocialDirectorySubsystem::Get(this);
+	if (!Directory || !Directory->IsTownStopUnlocked(APState, StopId)) { UAPMMOLibrary::Notify(APState, TEXT("아직 열리지 않은 지역입니다.")); return; }
+	FAPTownStopRow Row;
+	const bool bHasRow = UAPTownLibrary::GetTownStopRow(StopId, Row);
+	if (bHasRow && APState->GetCharacterLevel() < Row.RequiredLevel)
+	{
+		UAPMMOLibrary::Notify(APState, FString::Printf(TEXT("레벨 %d 이상만 이동할 수 있습니다."), Row.RequiredLevel));
+		return;
+	}
+	if (AAPTownBus* Destination = AAPTownBus::FindBusInWorld(this, StopId))
+	{
+		const FTransform Arrival = Destination->GetArrivalTransform();
+		TeleportPawnAuthoritative(Arrival.GetLocation(), Arrival.Rotator());
+		return;
+	}
+	if (bHasRow && !Row.Map.IsNull())
+	{
+		if (AAPGameMode* GameMode = GetWorld() ? GetWorld()->GetAuthGameMode<AAPGameMode>() : nullptr) GameMode->TravelPlayerToZone(APState, Row.Map, FString(), true);
+		return;
+	}
+	UAPMMOLibrary::Notify(APState, TEXT("목적지 정류장을 찾을 수 없습니다."));
+}
+
+void AAPPlayerController::OpenDungeonRegion(FName RegionId, FName InitialDungeonId, AActor* Source, TSubclassOf<UAPDungeonEntryWidget> WidgetClass)
+{
+	if (!IsLocalController() || RegionId.IsNone()) return;
+	if (!WidgetClass) WidgetClass = DungeonEntryWidgetClass;
+	if (!WidgetClass)
+	{
+		UAPChatComponent::SendSystemMessage(this, TEXT("[던전] 입장 창(DungeonEntryWidgetClass)이 지정되지 않았습니다."));
+		if (APNPCBase* Npc = Cast<APNPCBase>(Source)) Npc->EndInteraction(GetPawn());
+		return;
+	}
+	if (IsValid(DungeonEntryWidget)) DungeonEntryWidget->RemoveFromParent();
+	DungeonEntryWidget = CreateWidget<UAPDungeonEntryWidget>(this, WidgetClass);
+	if (IsValid(DungeonEntryWidget))
+	{
+		DungeonEntryWidget->SetRegion(RegionId, InitialDungeonId, Source);
+		DungeonEntryWidget->AddToViewport(MMOWindowZOrder);
 	}
 }

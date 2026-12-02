@@ -37,6 +37,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "UI")
 	UAPUserWidget* FindOpenWidget(TSubclassOf<UAPUserWidget> WidgetClass) const;
 
+	/** Removes Widget from the stack (any position) and from the viewport. False when it was not pushed here. */
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	bool CloseWidget(UAPUserWidget* Widget);
+
+	/** Opens WidgetClass (or brings back the open instance) without toggling it closed. */
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	UAPUserWidget* OpenWidget(TSubclassOf<UAPUserWidget> WidgetClass, int32 ZOrder = 0);
+
+	/** Session memory of dragged window positions (see UAPUserWidget::bDraggableWindow). */
+	void SaveWindowOffset(const UClass* WidgetClass, const FVector2D& Offset);
+	bool GetSavedWindowOffset(const UClass* WidgetClass, FVector2D& OutOffset) const;
+
 private:
 	class APlayerController* GetOwningPlayerController() const;
 	bool RemoveWidgetFromStack(UAPUserWidget* Widget, bool bForceRemove);
@@ -44,4 +56,6 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UAPUserWidget>> WidgetStack;
+
+	TMap<FName, FVector2D> SavedWindowOffsets;
 };

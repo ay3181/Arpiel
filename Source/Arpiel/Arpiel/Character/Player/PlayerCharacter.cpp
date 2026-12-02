@@ -8,9 +8,9 @@
 #include "Arpiel/Object/AttackProjectile.h"
 #include "Arpiel/UI/GameScreen/Damage/APDamageNumberComponent.h"
 #include "Arpiel/UI/GameScreen/Minimap/APMinimapCaptureComponent.h"
-#include "Arpiel/MMO/UI/APPlayerNameplateComponent.h"
+#include "Arpiel/MMO/UI/Social/APPlayerNameplateComponent.h"
 #include "Arpiel/Core/APGameMode.h"
-#include "Arpiel/MMO/APInstanceSubsystem.h"
+#include "Arpiel/MMO/Dungeon/APInstanceSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -172,7 +172,7 @@ void APlayerCharacter::Tick(float DeltaTime)
 	{
 		if (const UAPAttributeSet* Attributes = APPlayerState->GetAttributes())
 		{
-			GetCharacterMovement()->MaxWalkSpeed = Attributes->GetMoveSpeed() * (bIsSprinting ? SprintSpeedMultiplier : 1.0f);
+			GetCharacterMovement()->MaxWalkSpeed = Attributes->GetMoveSpeed();
 		}
 	}
 	UpdateActionStates();

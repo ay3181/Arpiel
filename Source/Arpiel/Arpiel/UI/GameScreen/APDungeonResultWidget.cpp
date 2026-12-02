@@ -3,8 +3,11 @@
 #include "Arpiel/Core/APGameInstance.h"
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Controller/APPlayerController.h"
+#include "Arpiel/UI/Common/APItemIconWidget.h"
 #include "Components/Button.h"
+#include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
+#include "Components/UniformGridPanel.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -99,6 +102,23 @@ void UAPDungeonResultWidget::RefreshResult()
 		ClearRewardText->SetText(FText::FromString(Result.bCleared
 			? FString::Printf(TEXT("클리어 보상  EXP +%d  골드 +%d  아이템 %d개"), Result.ClearExperience, Result.ClearGold, Result.RewardItems.Num())
 			: FString()));
+	}
+	if (RewardItemPanel)
+	{
+		RewardItemPanel->ClearChildren();
+		UUniformGridPanel* Grid = Cast<UUniformGridPanel>(RewardItemPanel);
+		const int32 Columns = FMath::Max(1, RewardItemColumns);
+		int32 Index = 0;
+		for (const FAPItemSlot& Reward : Result.RewardItems)
+		{
+			if (Reward.IsEmpty() && !Reward.ItemRef.IsSet()) continue;
+			UAPItemIconWidget* Icon = RewardItemWidgetClass ? CreateWidget<UAPItemIconWidget>(this, RewardItemWidgetClass) : nullptr;
+			if (!Icon) break;
+			Icon->SetItemSlot(Reward);
+			if (Grid) Grid->AddChildToUniformGrid(Icon, Index / Columns, Index % Columns);
+			else RewardItemPanel->AddChild(Icon);
+			++Index;
+		}
 	}
 	OnResultDisplayed(Result);
 }

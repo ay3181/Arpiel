@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "Arpiel/UI/APUserWidget.h"
 #include "Input/Reply.h"
 #include "APSkillBookSlotWidget.generated.h"
 class UImage; class UTextBlock; class UBorder;
@@ -10,7 +10,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FAPSkillBookSlotSelected, FName);
 
 /** One skill icon in the skill book. Right-click registers an unlocked skill into the first compatible empty HUD slot. */
 UCLASS(Abstract)
-class ARPIEL_API UAPSkillBookSlotWidget : public UUserWidget
+class ARPIEL_API UAPSkillBookSlotWidget : public UAPUserWidget
 {
 	GENERATED_BODY()
 public:

@@ -9,13 +9,14 @@
 #include "Arpiel/Core/APGameInstance.h"
 #include "Arpiel/Core/APGameState.h"
 #include "Arpiel/Core/APMMOSettings.h"
-#include "Arpiel/MMO/APChatComponent.h"
-#include "Arpiel/MMO/APGuildSubsystem.h"
-#include "Arpiel/MMO/APMMOLibrary.h"
-#include "Arpiel/MMO/APPartySubsystem.h"
-#include "Arpiel/MMO/APPersistenceLibrary.h"
-#include "Arpiel/MMO/APInstanceSubsystem.h"
-#include "Arpiel/MMO/APPartyFinderSubsystem.h"
+#include "Arpiel/MMO/Social/APChatComponent.h"
+#include "Arpiel/MMO/Social/APGuildSubsystem.h"
+#include "Arpiel/MMO/Core/APMMOLibrary.h"
+#include "Arpiel/MMO/Party/APPartySubsystem.h"
+#include "Arpiel/MMO/Persistence/APPersistenceLibrary.h"
+#include "Arpiel/MMO/Dungeon/APInstanceSubsystem.h"
+#include "Arpiel/MMO/Party/APPartyFinderSubsystem.h"
+#include "Arpiel/MMO/Social/APSocialDirectorySubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -51,7 +52,11 @@ APawn* AAPGameMode::SpawnDefaultPawnAtTransform_Implementation(AController* NewP
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.Owner = NewPlayer;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	return GetWorld()->SpawnActor<APawn>(PawnClass, SpawnTransform, SpawnParams);
+	FTransform ActualTransform = SpawnTransform;
+	FVector SavedLocation;
+	if (PendingLoginLocations.RemoveAndCopyValue(TWeakObjectPtr<AController>(NewPlayer), SavedLocation))
+		ActualTransform.SetLocation(SavedLocation);
+	return GetWorld()->SpawnActor<APawn>(PawnClass, ActualTransform, SpawnParams);
 }
 
 void AAPGameMode::InitGameState()
@@ -68,7 +73,7 @@ void AAPGameMode::BeginPlay()
 {
 	Super::BeginPlay();
 	const float Interval = GetDefault<UAPMMOSettings>()->AutosaveInterval;
-	if (Interval > 0.0f && GetNetMode() != NM_Standalone)
+	if (Interval > 0.0f)
 	{
 		GetWorldTimerManager().SetTimer(AutosaveTimer, this, &AAPGameMode::SaveAllPlayers, Interval, true);
 	}
@@ -151,10 +156,13 @@ void AAPGameMode::PostLogin(APlayerController* NewPlayer)
 		}
 
 		// Standalone keeps the original offline flow (GameInstance snapshot across OpenLevel).
-		if (GetNetMode() != NM_Standalone) bLoaded = UAPPersistenceLibrary::LoadPlayerData(Login.AccountId, SaveData);
+		bLoaded = UAPPersistenceLibrary::LoadPlayerData(Login.AccountId, SaveData);
 		if (bLoaded)
 		{
 			PlayerState->ImportSaveData(SaveData);
+			if (SaveData.bHasLastLocation && SaveData.LastMapName == GetWorld()->GetOutermost()->GetName()
+				&& !bIsDungeonMode && !SaveData.LastLocation.ContainsNaN())
+				PendingLoginLocations.Add(TWeakObjectPtr<AController>(NewPlayer), SaveData.LastLocation);
 		}
 		else
 		{
@@ -168,13 +176,12 @@ void AAPGameMode::PostLogin(APlayerController* NewPlayer)
 			{
 				if (UAPGuildSubsystem* Guilds = GameInstance->GetSubsystem<UAPGuildSubsystem>()) Guilds->HandlePlayerLogin(PlayerState);
 			}
+			// Friends / requests / block list / bus stops (sends the social snapshot to the client).
+			if (UAPSocialDirectorySubsystem* Directory = GameInstance->GetSubsystem<UAPSocialDirectorySubsystem>()) Directory->HandlePlayerLogin(PlayerState);
 		}
 	}
 
 	Super::PostLogin(NewPlayer);
-
-	// Every login starts at the map's authored PlayerStart. Saved coordinates may be
-	// outside the current walkable area after a map edit or overlap another player.
 
 	if (PlayerState && GetNetMode() != NM_Standalone)
 	{
@@ -188,10 +195,13 @@ void AAPGameMode::Logout(AController* Exiting)
 	{
 		if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->HandleLogout(PlayerState);
 		if (UAPPartyFinderSubsystem* Finder = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPPartyFinderSubsystem>() : nullptr) Finder->HandleLogout(PlayerState);
-		if (GetNetMode() != NM_Standalone && !bSavedForTravel) UAPPersistenceLibrary::SavePlayer(PlayerState);
+		if (!bSavedForTravel && !GetWorld()->GetOutermost()->GetName().Contains(TEXT("Lv_TitleClassroom")))
+			UAPPersistenceLibrary::SavePlayer(PlayerState);
 		if (UGameInstance* GameInstance = GetGameInstance())
 		{
 			if (UAPPartySubsystem* Parties = GameInstance->GetSubsystem<UAPPartySubsystem>()) Parties->HandlePlayerLogout(PlayerState);
+			if (UAPGuildSubsystem* Guilds = GameInstance->GetSubsystem<UAPGuildSubsystem>()) Guilds->HandlePlayerLogout(PlayerState);
+			if (UAPSocialDirectorySubsystem* Directory = GameInstance->GetSubsystem<UAPSocialDirectorySubsystem>()) Directory->HandlePlayerLogout(PlayerState);
 		}
 		if (!bSavedForTravel && GetNetMode() != NM_Standalone)
 		{
@@ -202,6 +212,7 @@ void AAPGameMode::Logout(AController* Exiting)
 	if (FTimerHandle* Timer = RespawnTimers.Find(ExitingKey)) GetWorldTimerManager().ClearTimer(*Timer);
 	RespawnTimers.Remove(ExitingKey);
 	DeathLocations.Remove(ExitingKey);
+	PendingLoginLocations.Remove(ExitingKey);
 	ReturnToTownVotes.Remove(TWeakObjectPtr<APlayerController>(Cast<APlayerController>(Exiting)));
 	Super::Logout(Exiting);
 }
@@ -215,7 +226,8 @@ void AAPGameMode::ProcessServerTravel(const FString& URL, bool bAbsolute)
 
 void AAPGameMode::SaveAllPlayers()
 {
-	if (GetNetMode() == NM_Standalone) return;
+	// The title screen has no gameplay position and must not overwrite the last world.
+	if (GetWorld()->GetOutermost()->GetName().Contains(TEXT("Lv_TitleClassroom"))) return;
 	for (AAPPlayerState* Player : UAPMMOLibrary::GetAllPlayers(this)) UAPPersistenceLibrary::SavePlayer(Player);
 }
 

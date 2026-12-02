@@ -1,8 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/Character.h"
+#include "GameFramework/Actor.h"
 #include "APNPCBase.generated.h"
+
+class UCapsuleComponent;
+class USkeletalMeshComponent;
+class UAPActorNameplateComponent;
 
 /**
  * Shared base for non-hostile characters; Blueprint children supply UI and quest logic.
@@ -10,12 +14,19 @@
  * server-relevant results (quest talk objectives, shop trades) go through RPCs on the player's controller/state.
  */
 UCLASS()
-class ARPIEL_API APNPCBase : public ACharacter
+class ARPIEL_API APNPCBase : public AActor
 {
 	GENERATED_BODY()
 
 public:
 	APNPCBase();
+	virtual void OnConstruction(const FTransform& Transform) override;
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Components")
+	USkeletalMeshComponent* GetMesh() const { return Mesh; }
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Components")
+	UCapsuleComponent* GetCapsuleComponent() const { return CapsuleComponent; }
 
 	/** Attempts to start a conversation with this NPC. Returns true on success. */
 	UFUNCTION(BlueprintCallable, Category = "NPC|Interaction")
@@ -49,6 +60,15 @@ public:
 	void OnConversationEnded(APawn* Player);
 
 protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
+	TObjectPtr<UCapsuleComponent> CapsuleComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
+	TObjectPtr<USkeletalMeshComponent> Mesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NPC|Components")
+	TObjectPtr<UAPActorNameplateComponent> NameplateComponent;
+
 	/** Player-facing NPC name, used by dialogue UI. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Identity")
 	FText DisplayName;

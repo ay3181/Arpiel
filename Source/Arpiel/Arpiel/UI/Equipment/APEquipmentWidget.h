@@ -21,6 +21,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Equipment")
 	void SetEquipmentComponent(UAPEquipmentComponent* InEquipment);
 
+	/** Shows another player's equipment (profile view). The widget stops following the owning player until reset with null. */
+	UFUNCTION(BlueprintCallable, Category = "Equipment")
+	void SetExternalEquipment(UAPEquipmentComponent* InEquipment);
+
 	UFUNCTION(BlueprintCallable, Category = "Equipment")
 	void RefreshEquipment();
 
@@ -68,4 +72,5 @@ private:
 	void HandleEquipmentChanged();
 
 	TWeakObjectPtr<UAPEquipmentComponent> Equipment;
+	bool bShowsExternalEquipment = false;
 };

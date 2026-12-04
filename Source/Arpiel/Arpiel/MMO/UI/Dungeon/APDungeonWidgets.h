@@ -75,7 +75,7 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> DifficultyText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> RequirementText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> RemainingText;
-	/** Multi-line party check ("치유 Lv.12 ✔", "아영 Lv.8 - Lv.10 필요"). */
+	/** Multi-line party check ("치요 Lv.12 ✔", "아영 Lv.8 - Lv.10 필요"). */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> PartyStatusText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> EnterButton;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> CloseButton;

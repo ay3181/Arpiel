@@ -18,7 +18,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Invite") FString GetInviterName() const { return InviterName; }
 	/** "파티 초대" / "길드 초대" / "거래 요청" */
 	UFUNCTION(BlueprintPure, Category = "Invite") FText GetInviteTitle() const;
-	/** Default text such as "타마데 치유 님이 파티에 초대했습니다." */
+	/** Default text such as "타마데 치요 님이 파티에 초대했습니다." */
 	UFUNCTION(BlueprintPure, Category = "Invite") FText GetInviteMessage() const;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Invite") void OnInviteShown(EAPInviteType InInviteType, const FString& InInviterName, const FString& InContext);

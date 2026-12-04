@@ -13,6 +13,9 @@
 #include "Arpiel/MMO/Dungeon/APInstanceSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Engine/SkeletalMesh.h"
 #include "Net/UnrealNetwork.h"
 #include "Camera/CameraComponent.h"
@@ -93,6 +96,8 @@ void APlayerCharacter::BeginPlay()
 		MinimapCaptureComponent->SetComponentTickEnabled(false);
 	}
 	HandleProfileChanged();
+	// Runs after the Blueprint BeginPlay (ShowWeapon), so this result wins.
+	UpdateWeaponVisibility();
 }
 
 void APlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -104,11 +109,13 @@ void APlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 			if (*It != this) It->GetCapsuleComponent()->IgnoreActorWhenMoving(this, false);
 		}
 	}
-	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>(); APPlayerState && ProfileChangedHandle.IsValid())
+	if (AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>())
 	{
-		APPlayerState->OnProfileChanged.Remove(ProfileChangedHandle);
+		if (ProfileChangedHandle.IsValid()) APPlayerState->OnProfileChanged.Remove(ProfileChangedHandle);
+		if (InstanceChangedHandle.IsValid()) APPlayerState->OnInstanceChanged.Remove(InstanceChangedHandle);
 	}
 	ProfileChangedHandle.Reset();
+	InstanceChangedHandle.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -130,17 +137,46 @@ void APlayerCharacter::HandleProfileChanged()
 	{
 		ProfileChangedHandle = APPlayerState->OnProfileChanged.AddUObject(this, &APlayerCharacter::ApplyCharacterAppearance);
 	}
+	if (!InstanceChangedHandle.IsValid())
+	{
+		InstanceChangedHandle = APPlayerState->OnInstanceChanged.AddUObject(this, &APlayerCharacter::UpdateWeaponVisibility);
+	}
 	ApplyCharacterAppearance();
 	if (PlayerNameplateComponent) PlayerNameplateComponent->SetPlayerState(APPlayerState);
+	UpdateWeaponVisibility();
+}
+
+void APlayerCharacter::UpdateWeaponVisibility()
+{
+	const bool bShowWeapon = IsInDungeon();
+	TInlineComponentArray<UPrimitiveComponent*> Components(this);
+	for (UPrimitiveComponent* Component : Components)
+	{
+		if (Component && Component->GetFName() == WeaponComponentName)
+		{
+			Component->SetVisibility(bShowWeapon, true);
+		}
+	}
 }
 
 void APlayerCharacter::ApplyCharacterAppearance()
 {
 	const AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
 	FPlayerCharacterDataRow CharacterData;
-	if (!APPlayerState || !GetMesh() || !APPlayerState->GetCharacterData(CharacterData) || !CharacterData.SkeletalMesh)
+	if (!APPlayerState || !GetMesh() || !APPlayerState->GetCharacterData(CharacterData))
 	{
 		return; // keep whatever the character Blueprint already uses
+	}
+	// Spawned from the row's own Blueprint (BP_Chiyo, BP_CustomChiyo...): it already has the right
+	// mesh, AnimBP and weapon, so don't overwrite them (modular characters would break).
+	if (const UClass* RowClass = CharacterData.CharacterBlueprint.Get(); RowClass && GetClass()->IsChildOf(RowClass))
+	{
+		UpdateWeaponVisibility();
+		return;
+	}
+	if (!CharacterData.SkeletalMesh)
+	{
+		return;
 	}
 	if (AppliedSkeletalMesh.Get() == CharacterData.SkeletalMesh && GetMesh()->GetSkeletalMeshAsset() == CharacterData.SkeletalMesh)
 	{
@@ -155,6 +191,40 @@ void APlayerCharacter::ApplyCharacterAppearance()
 	{
 		GetMesh()->SetAnimInstanceClass(CharacterData.AnimationBlueprint);
 	}
+	ApplyWeaponAppearance(CharacterData);
+}
+
+void APlayerCharacter::ApplyWeaponAppearance(const FPlayerCharacterDataRow& CharacterData)
+{
+	UStaticMeshComponent* WeaponComponent = nullptr;
+	TInlineComponentArray<UStaticMeshComponent*> Components(this);
+	for (UStaticMeshComponent* Component : Components)
+	{
+		if (Component && Component->GetFName() == WeaponComponentName) { WeaponComponent = Component; break; }
+	}
+	if (!WeaponComponent || !GetMesh())
+	{
+		return;
+	}
+	if (CharacterData.WeaponMesh)
+	{
+		WeaponComponent->SetStaticMesh(CharacterData.WeaponMesh);
+	}
+	// The Blueprint attaches on BeginPlay, before the row's skeletal mesh exists (socket not found).
+	// Re-attach now that the real mesh and its socket are there.
+	if (!CharacterData.WeaponSocketName.IsNone() && GetMesh()->DoesSocketExist(CharacterData.WeaponSocketName))
+	{
+		WeaponComponent->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, CharacterData.WeaponSocketName);
+		if (CharacterData.WeaponMesh)
+		{
+			WeaponComponent->SetRelativeTransform(CharacterData.WeaponRelativeTransform);
+		}
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Weapon socket '%s' not found on %s"), *CharacterData.WeaponSocketName.ToString(), *GetNameSafe(GetMesh()->GetSkeletalMeshAsset()));
+	}
+	UpdateWeaponVisibility();
 }
 
 bool APlayerCharacter::CanMove() const

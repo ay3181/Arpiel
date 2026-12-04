@@ -12,6 +12,7 @@ class AAttackProjectile;
 class UAPDamageNumberComponent;
 class UAPMinimapCaptureComponent;
 class UAPPlayerNameplateComponent;
+struct FPlayerCharacterDataRow;
 
 /** Player pawn: camera, movement presentation, and damage forwarding only. */
 UCLASS()
@@ -58,6 +59,17 @@ public:
 	 * Animation Blueprints should read this instead of APGameState.bIsInDungeon.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Dungeon") bool IsInDungeon() const;
+
+	/**
+	 * Shows the component named WeaponComponentName only while IsInDungeon() is true.
+	 * Runs on BeginPlay, possession/PlayerState arrival and whenever the player enters or
+	 * leaves an instanced dungeon (same map, teleport), so it no longer depends on BeginPlay timing.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Dungeon") void UpdateWeaponVisibility();
+
+	/** Name of the weapon component in the Blueprint (BP_PlayerCharacter > Weapon). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dungeon")
+	FName WeaponComponentName = TEXT("Weapon");
 
 	UFUNCTION(BlueprintCallable, Category = "Emote") bool PlayEmote(FName EmoteName);
 	UFUNCTION(BlueprintCallable, Category = "Emote") void StopEmote();
@@ -340,10 +352,12 @@ private:
 	UFUNCTION() void OnRep_IsStunned();
 	UFUNCTION() void OnRep_BasicAttackInputHeld();
 	void HandleProfileChanged();
+	void ApplyWeaponAppearance(const FPlayerCharacterDataRow& CharacterData);
 	void PlayBasicAttackPresentation(AActor* Target);
 	void EndBasicAttackMontageLoop();
 	void HandleDeath();
 	FDelegateHandle ProfileChangedHandle;
+	FDelegateHandle InstanceChangedHandle;
 	TWeakObjectPtr<class USkeletalMesh> AppliedSkeletalMesh;
 
 	UFUNCTION(Server, Reliable) void ServerPlayEmote(FName EmoteName);

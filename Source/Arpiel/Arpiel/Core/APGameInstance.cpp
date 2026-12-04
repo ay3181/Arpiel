@@ -22,23 +22,38 @@
 namespace APPlayerName
 {
 	const FString DefaultFamilyName(TEXT("타마데"));
-	const FString DefaultGivenName(TEXT("치유"));
+	const FString DefaultGivenName(TEXT("치요"));
 }
 
 UAPGameInstance::UAPGameInstance()
 {
-	// All current GameModes spawn BP_MIYU unless character creation chooses another row.
+	// Used when a map is played directly (PIE) without going through character selection.
 	static ConstructorHelpers::FObjectFinder<UDataTable> CharacterTable(TEXT("/Game/Arpiel/DataTable/Character/DT_PlayerCharacterDefaults"));
 	if (CharacterTable.Succeeded())
 	{
 		DefaultPlayerCharacterData.DataTable = CharacterTable.Object;
-		DefaultPlayerCharacterData.RowName = TEXT("Miyu");
+		DefaultPlayerCharacterData.RowName = TEXT("Chiyo");
 	}
 }
 
 void UAPGameInstance::Init()
 {
 	Super::Init();
+	// If the default row was renamed or removed in the table, fall back to the first row
+	// so directly-played maps still get a valid character (mesh, class, story table).
+	if (const UDataTable* DefaultTable = DefaultPlayerCharacterData.DataTable.Get())
+	{
+		if (!DefaultTable->GetRowMap().Contains(DefaultPlayerCharacterData.RowName))
+		{
+			const TArray<FName> RowNames = DefaultTable->GetRowNames();
+			if (!RowNames.IsEmpty())
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Default character row '%s' is missing from %s. Using '%s' instead."),
+					*DefaultPlayerCharacterData.RowName.ToString(), *DefaultTable->GetName(), *RowNames[0].ToString());
+				DefaultPlayerCharacterData.RowName = RowNames[0];
+			}
+		}
+	}
 	if (!SelectedPlayerCharacterData.DataTable && DefaultPlayerCharacterData.DataTable)
 	{
 		SelectedPlayerCharacterData = DefaultPlayerCharacterData;

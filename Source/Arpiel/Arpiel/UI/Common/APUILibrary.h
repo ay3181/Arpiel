@@ -25,6 +25,12 @@ public:
 	/** Updates a level actor tagged CharacterPreview; never changes the gameplay pawn. */
 	UFUNCTION(BlueprintCallable, Category = "UI|Character", meta = (WorldContext = "WorldContextObject"))
 	static bool ApplyCharacterPreview(const UObject* WorldContextObject, const FDataTableRowHandle& CharacterRow, FName ActorTag);
+	/** Applies the row's title AnimBP and the montage for the current title screen. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Character", meta = (WorldContext = "WorldContextObject"))
+	static bool ApplyCharacterTitlePreview(const UObject* WorldContextObject, const FDataTableRowHandle& CharacterRow, FName ActorTag, bool bCreationPreview);
+	/** Stops the preview animation and clears the tagged actor's skeletal mesh. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Character", meta = (WorldContext = "WorldContextObject"))
+	static bool ClearCharacterPreview(const UObject* WorldContextObject, FName ActorTag);
 	UFUNCTION(BlueprintPure, Category = "UI|Character")
 	static bool GetCharacterDataFromRow(const FDataTableRowHandle& CharacterRow, FPlayerCharacterDataRow& OutData);
 

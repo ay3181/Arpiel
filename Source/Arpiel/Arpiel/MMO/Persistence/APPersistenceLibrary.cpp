@@ -4,6 +4,12 @@
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Kismet/GameplayStatics.h"
 
+void UAPPersistenceLibrary::FixLegacyCharacterRow(FDataTableRowHandle& CharacterRow)
+{
+	// Old row name -> current row name
+	if (CharacterRow.RowName == FName(TEXT("Miyu"))) CharacterRow.RowName = FName(TEXT("Chiyo"));
+}
+
 FString UAPPersistenceLibrary::MakeSlotName(const FString& AccountId)
 {
 	FString Safe;
@@ -19,9 +25,25 @@ bool UAPPersistenceLibrary::SavePlayer(AAPPlayerState* PlayerState)
 	if (!PlayerState || !PlayerState->HasAuthority() || PlayerState->GetAccountId().IsEmpty()) return false;
 	UAPPlayerSaveGame* SaveGame = Cast<UAPPlayerSaveGame>(UGameplayStatics::CreateSaveGameObject(UAPPlayerSaveGame::StaticClass()));
 	if (!SaveGame) return false;
+	FAPPlayerSaveData PreviousData;
+	const bool bTutorialWasCompleted = LoadPlayerData(PlayerState->GetAccountId(), PreviousData) && PreviousData.bTutorialCompleted;
 	PlayerState->ExportSaveData(SaveGame->Data);
+	SaveGame->Data.bTutorialCompleted |= bTutorialWasCompleted;
 	if (SaveGame->Data.bHasLastLocation && PlayerState->GetWorld())
 		SaveGame->Data.LastMapName = PlayerState->GetWorld()->GetOutermost()->GetName();
+	return UGameplayStatics::SaveGameToSlot(SaveGame, MakeSlotName(PlayerState->GetAccountId()), 0);
+}
+
+bool UAPPersistenceLibrary::MarkTutorialCompleted(AAPPlayerState* PlayerState)
+{
+	if (!PlayerState || !PlayerState->HasAuthority() || PlayerState->GetAccountId().IsEmpty()) return false;
+	FAPPlayerSaveData SaveData;
+	LoadPlayerData(PlayerState->GetAccountId(), SaveData);
+	PlayerState->ExportSaveData(SaveData);
+	SaveData.bTutorialCompleted = true;
+	UAPPlayerSaveGame* SaveGame = Cast<UAPPlayerSaveGame>(UGameplayStatics::CreateSaveGameObject(UAPPlayerSaveGame::StaticClass()));
+	if (!SaveGame) return false;
+	SaveGame->Data = MoveTemp(SaveData);
 	return UGameplayStatics::SaveGameToSlot(SaveGame, MakeSlotName(PlayerState->GetAccountId()), 0);
 }
 
@@ -33,6 +55,7 @@ bool UAPPersistenceLibrary::LoadPlayerData(const FString& AccountId, FAPPlayerSa
 	const UAPPlayerSaveGame* SaveGame = Cast<UAPPlayerSaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
 	if (!SaveGame) return false;
 	OutData = SaveGame->Data;
+	FixLegacyCharacterRow(OutData.CharacterRow);
 	return true;
 }
 

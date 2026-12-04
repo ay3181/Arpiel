@@ -17,6 +17,14 @@ enum class EAPQuestObjectiveType : uint8
 	Talk    UMETA(DisplayName = "Talk")
 };
 
+/** Main-story quests show as "중요 부탁" and use story scripts (DT_StoryLines); sub quests use DT_QuestDialogue. */
+UENUM(BlueprintType)
+enum class EAPQuestType : uint8
+{
+	Sub  UMETA(DisplayName = "Sub"),
+	Main UMETA(DisplayName = "Main")
+};
+
 USTRUCT(BlueprintType)
 struct ARPIEL_API FAPQuestObjective
 {
@@ -64,6 +72,10 @@ struct ARPIEL_API FAPQuestRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (MultiLine = "true"))
 	FText Description;
 
+	/** Main = "중요 부탁" + story script, Sub = "부탁" + DT_QuestDialogue lines. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
+	EAPQuestType QuestType = EAPQuestType::Sub;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "1"))
 	int32 RequiredLevel = 1;
 
@@ -78,6 +90,23 @@ struct ARPIEL_API FAPQuestRow : public FTableRowBase
 	/** NPC that accepts the turn-in. None = turn in anywhere. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FName TurnInNpcId;
+
+	/**
+	 * Main quests only: SceneId in the player's story table (DT_StoryLines_*) played in WBP_StoryDialogue
+	 * when "중요 부탁" is chosen, or when the previous main quest is reported to this quest's giver.
+	 * Afterwards the DT_QuestDialogue Offer rows of this quest are shown with an Accept-only choice.
+	 * Sub quests ignore this and use their DT_QuestDialogue Offer rows.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Dialogue")
+	FName OfferStorySceneId;
+
+	/**
+	 * Main quests only: story SceneId played when reporting, used only when the next main quest
+	 * is not given by the same NPC (otherwise the next quest's OfferStorySceneId is played instead).
+	 * Blank = turn in without a script. Sub quests use their DT_QuestDialogue Report rows.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest|Dialogue")
+	FName ReportStorySceneId;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	TArray<FAPQuestObjective> Objectives;

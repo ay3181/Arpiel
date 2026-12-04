@@ -45,6 +45,7 @@ public:
 	/** Checks both name parts together against this account's saved character slots. */
 	UFUNCTION(BlueprintCallable, Category = "Character") bool CheckNameAvailable(const FString& FamilyName, const FString& GivenName, FText& OutMessage);
 	UFUNCTION(BlueprintCallable, Category = "Character") bool SelectCharacter(int32 Index);
+	UFUNCTION(BlueprintCallable, Category = "Character") bool DeleteCharacter(int32 Index);
 	UFUNCTION(BlueprintPure, Category = "Character") int32 GetSelectedSlot() const { return SelectedSlot; }
 	UFUNCTION(BlueprintCallable, Category = "Character") int32 GetRepresentativeSlot();
 	UFUNCTION(BlueprintCallable, Category = "Character") bool SetRepresentativeSlot(int32 Index);

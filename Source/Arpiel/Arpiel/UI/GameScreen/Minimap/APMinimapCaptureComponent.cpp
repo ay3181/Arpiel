@@ -37,8 +37,16 @@ void UAPMinimapCaptureComponent::BeginPlay()
 void UAPMinimapCaptureComponent::InitializeForLocalPlayer()
 {
 	APawn* OwnerPawn = Cast<APawn>(GetOwner());
-	if (!OwnerPawn || !OwnerPawn->IsLocallyControlled() || MinimapWidget)
+	if (!OwnerPawn || !OwnerPawn->IsLocallyControlled())
 	{
+		return;
+	}
+	if (MinimapWidget)
+	{
+		// Already set up (PossessedBy can run before BeginPlay, and BeginPlay resets
+		// bCaptureEveryFrame). Make sure the capture keeps running.
+		bCaptureEveryFrame = true;
+		SetComponentTickEnabled(true);
 		return;
 	}
 
@@ -76,7 +84,7 @@ void UAPMinimapCaptureComponent::EndPlay(const EEndPlayReason::Type EndPlayReaso
 {
 	if (MinimapWidget)
 	{
-		MinimapWidget->RemoveFromParent();
+		MinimapWidget->CloseWindow();
 		MinimapWidget = nullptr;
 	}
 

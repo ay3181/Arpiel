@@ -47,7 +47,7 @@ void UAPNotificationPopupWidget::Respond(bool bAccept)
 	bActive = false;
 	HandleResponse(bAccept);
 	OnNotificationAnswered(bAccept);
-	if (bRemoveOnRespond) RemoveFromParent();
+	if (bRemoveOnRespond) CloseWindow();
 	OnPopupClosed.Broadcast();
 }
 

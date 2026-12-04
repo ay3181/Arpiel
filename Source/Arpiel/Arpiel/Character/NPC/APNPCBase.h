@@ -52,6 +52,29 @@ public:
 	UFUNCTION(BlueprintPure, Category = "NPC|Quest")
 	FName GetNpcId() const { return NpcId.IsNone() ? DialogueId : NpcId; }
 
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetDialogueId() const { return DialogueId.IsNone() ? NpcId : DialogueId; }
+
+	/** Dialogue group played immediately when a conversation opens. */
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FName GetInitialDialogueId() const { return InitialDialogueId; }
+
+	/** Picks one configured general dialogue group for the Talk menu. */
+	FName ChooseRandomDialogueId() const
+	{
+		TArray<FName> ValidDialogueIds;
+		for (const FName Candidate : DialogueIds)
+		{
+			if (!Candidate.IsNone()) ValidDialogueIds.Add(Candidate);
+		}
+		return ValidDialogueIds.IsEmpty()
+			? GetDialogueId()
+			: ValidDialogueIds[FMath::RandHelper(ValidDialogueIds.Num())];
+	}
+
+	UFUNCTION(BlueprintPure, Category = "NPC|Dialogue")
+	FText GetDisplayName() const { return DisplayName; }
+
 	/** Fired by Interact after validation; implement this to open the dialogue UI. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "NPC|Dialogue")
 	void OnConversationStarted(APawn* Player);
@@ -80,6 +103,14 @@ protected:
 	/** Dialogue-table/asset key consumed by the project's dialogue UI. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
 	FName DialogueId;
+
+	/** General dialogue groups randomly offered by the Talk choice. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
+	TArray<FName> DialogueIds;
+
+	/** Optional opening line group played before the interaction menu. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Dialogue")
+	FName InitialDialogueId;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "NPC|Interaction")
 	FText InteractionPrompt = NSLOCTEXT("NPC", "TalkPrompt", "Talk");

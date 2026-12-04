@@ -4,6 +4,7 @@
 #include "Arpiel/UI/Story/APStoryDialogueWidget.h"
 #include "Arpiel/Core/APGameInstance.h"
 #include "Arpiel/Character/Player/APPlayerState.h"
+#include "Arpiel/MMO/Progression/APQuestComponent.h"
 #include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
@@ -37,14 +38,8 @@ bool AAPStoryDialogueController::ResolvePlayerStory(const APlayerController* InP
 		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: player class is unavailable."));
 		return false;
 	}
-	if (const TObjectPtr<UDataTable>* ConfiguredTable = StoryTablesByClass.Find(CharacterData.CharacterClass))
-	{
-		OutTable = ConfiguredTable->Get();
-	}
-	else if (CharacterData.CharacterClass == EAPCharacterClass::Mage)
-	{
-		OutTable = StoryDialogueTable;
-	}
+	// Dialogue rows are configured per player character in the player character data table.
+	OutTable = CharacterData.StoryDialogueTable;
 	if (!IsValid(OutTable) || OutTable->GetRowStruct() != FAPStoryDialogueRow::StaticStruct())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: no valid table for player class %d."), static_cast<int32>(CharacterData.CharacterClass));
@@ -68,8 +63,12 @@ bool AAPStoryDialogueController::StartStoryForPlayer(const FName InSceneId, APla
 {
 	UDataTable* SelectedTable = nullptr;
 	FName SelectedPlayerCharacterId;
-	if (InSceneId.IsNone() || !DialogueWidgetClass || !IsValid(CharacterTable) ||
-		!ResolvePlayerStory(InPlayerController, SelectedTable, SelectedPlayerCharacterId))
+	if (InSceneId.IsNone() || !DialogueWidgetClass || !IsValid(CharacterTable))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: '%s' needs a scene ID, Dialogue Widget Class and Character Table."), *GetName());
+		return false;
+	}
+	if (!ResolvePlayerStory(InPlayerController, SelectedTable, SelectedPlayerCharacterId))
 	{
 		return false;
 	}
@@ -89,6 +88,7 @@ bool AAPStoryDialogueController::StartStoryForPlayer(const FName InSceneId, APla
 
 	if (ActiveRows.IsEmpty())
 	{
+		UE_LOG(LogTemp, Warning, TEXT("Story dialogue: no rows with SceneId '%s' in %s."), *InSceneId.ToString(), *GetNameSafe(ActiveStoryTable));
 		ActiveStoryTable = nullptr;
 		return false;
 	}
@@ -113,6 +113,8 @@ bool AAPStoryDialogueController::StartStoryForPlayer(const FName InSceneId, APla
 	ActiveWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleDialogueClosed);
 	UAPStoryDialogueDataLibrary::ResetDialogueState(SelectedPlayerCharacterId, RuntimeState);
 	ActiveSceneId = InSceneId;
+	ActiveStoryPlayerController = InPlayerController ? InPlayerController : (GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr);
+	PendingQuestIdToAcceptOnConfirm = NAME_None;
 	NextRowIndex = 0;
 	bIsStoryPlaying = true;
 	OnStoryStarted.Broadcast(ActiveSceneId);
@@ -126,6 +128,9 @@ bool AAPStoryDialogueController::AdvanceStory()
 		return false;
 	}
 
+	// The previous line has just been confirmed by the player's Next/choice input.
+	AcceptQuestAttachedToConfirmedRow();
+
 	GetWorldTimerManager().ClearAllTimersForObject(this);
 	if (!ActiveRows.IsValidIndex(NextRowIndex))
 	{
@@ -134,6 +139,19 @@ bool AAPStoryDialogueController::AdvanceStory()
 	}
 
 	const FAPStoryDialogueRow* Row = ActiveRows[NextRowIndex++];
+
+	// An empty-text row is an explicit end marker (e.g. the shared target of several
+	// branches, or the row a closing choice points to). End the scene here as a normal
+	// finish; if the widget closed it instead, the scene would be reported as cancelled
+	// and OnStoryFinished listeners (next tutorial scene, etc.) would never run.
+	if (Row && Row->DialogueText.IsEmptyOrWhitespace())
+	{
+		PendingQuestIdToAcceptOnConfirm = Row->QuestIdToAcceptOnConfirm;
+		AcceptQuestAttachedToConfirmedRow();
+		FinishStory();
+		return false;
+	}
+
 	FAPStoryDialogueViewData ViewData;
 	if (!Row || !UAPStoryDialogueDataLibrary::ResolveDialogueRow(this, *Row, CharacterTable, RuntimeState, ViewData))
 	{
@@ -141,6 +159,7 @@ bool AAPStoryDialogueController::AdvanceStory()
 		return false;
 	}
 
+	PendingQuestIdToAcceptOnConfirm = Row->QuestIdToAcceptOnConfirm;
 	ActiveWidget->PresentDialogue(ViewData);
 
 	TArray<FText> ChoiceTexts;
@@ -400,8 +419,40 @@ void AAPStoryDialogueController::ClearActiveStory()
 	ActiveWidget = nullptr;
 	RuntimeState = FAPStoryDialogueRuntimeState();
 	ActiveSceneId = NAME_None;
+	PendingQuestIdToAcceptOnConfirm = NAME_None;
+	ActiveStoryPlayerController.Reset();
 	NextRowIndex = 0;
 	bIsStoryPlaying = false;
+}
+
+void AAPStoryDialogueController::AcceptQuestAttachedToConfirmedRow()
+{
+	const FName QuestId = PendingQuestIdToAcceptOnConfirm;
+	PendingQuestIdToAcceptOnConfirm = NAME_None;
+	if (QuestId.IsNone()) return;
+
+	APlayerController* PlayerController = ActiveStoryPlayerController.Get();
+	if (!IsValid(PlayerController) && GetWorld()) PlayerController = GetWorld()->GetFirstPlayerController();
+	AAPPlayerState* PlayerState = PlayerController ? PlayerController->GetPlayerState<AAPPlayerState>() : nullptr;
+	UAPQuestComponent* Quests = PlayerState ? PlayerState->GetQuests() : nullptr;
+	FAPQuestRow Quest;
+	if (!Quests || !Quests->GetQuestData(QuestId, Quest))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Story row in scene '%s' references unknown quest '%s'."), *ActiveSceneId.ToString(), *QuestId.ToString());
+		return;
+	}
+	if (!Quest.GiverNpcId.IsNone())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Main-story quest '%s' must have an empty GiverNpcId for automatic acceptance."), *QuestId.ToString());
+		return;
+	}
+	if (!Quests->CanAcceptQuest(QuestId))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Main-story quest '%s' is not currently available for acceptance."), *QuestId.ToString());
+		return;
+	}
+
+	Quests->AcceptQuest(QuestId, nullptr);
 }
 
 int32 AAPStoryDialogueController::FindActiveRowIndex(const FName RowName) const

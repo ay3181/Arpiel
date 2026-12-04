@@ -152,5 +152,5 @@ void UAPPlayerContextMenuWidget::Unblock()
 
 void UAPPlayerContextMenuWidget::CloseMenu()
 {
-	RemoveFromParent();
+	CloseWindow();
 }

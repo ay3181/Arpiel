@@ -42,7 +42,7 @@ void UAPShopWidget::Sell(EAPItemCategory Category, int32 SlotIndex, int32 Count)
 void UAPShopWidget::CloseShop()
 {
 	if (Shop.IsValid()) Shop->EndInteraction(GetOwningPlayerPawn());
-	RemoveFromParent();
+	CloseWindow();
 }
 
 void UAPShopWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)

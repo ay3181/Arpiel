@@ -273,7 +273,7 @@ void UAPDungeonEntryWidget::Enter()
 void UAPDungeonEntryWidget::Close()
 {
 	if (APNPCBase* Npc = Cast<APNPCBase>(Source.Get())) Npc->EndInteraction(GetOwningPlayerPawn());
-	RemoveFromParent();
+	CloseWindow();
 }
 
 void UAPDungeonEntryWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -329,7 +329,7 @@ FText UAPDungeonReadyCheckWidget::GetDifficultyName() const
 void UAPDungeonReadyCheckWidget::Respond(bool bAccept)
 {
 	if (AAPPlayerController* PC = Cast<AAPPlayerController>(GetOwningPlayer())) PC->ServerRespondDungeonReadyCheck(CheckId, bAccept);
-	RemoveFromParent();
+	CloseWindow();
 }
 
 void UAPDungeonReadyCheckWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -337,7 +337,7 @@ void UAPDungeonReadyCheckWidget::NativeTick(const FGeometry& MyGeometry, float I
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	RemainingSeconds = FMath::Max(0.0f, RemainingSeconds - InDeltaTime);
 	if (TimerText) TimerText->SetText(FText::AsNumber(FMath::CeilToInt(RemainingSeconds)));
-	if (RemainingSeconds <= 0.0f) RemoveFromParent(); // the server cancels the entry
+	if (RemainingSeconds <= 0.0f) CloseWindow(); // the server cancels the entry
 }
 
 // ------------------------------------------------------------------ in-dungeon HUD

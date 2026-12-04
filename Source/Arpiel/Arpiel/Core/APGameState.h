@@ -104,7 +104,7 @@ public:
 	void OnDungeonStateChanged(bool bNowInDungeon);
 
 	/** Read this from Animation Blueprints through the current APGameState. Defaults to town (false). */
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "World State")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Replicated, Category = "World State")
 	bool bIsInDungeon = false;
 
 	/** Number of enemies defeated since this dungeon/tutorial map was loaded. */

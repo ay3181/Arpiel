@@ -9,12 +9,19 @@ void UAPCharacterCardWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	if (CardButton) CardButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleClicked);
+	if (DeleteButton) DeleteButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleDeleteClicked);
+}
+
+void UAPCharacterCardWidget::SetDeleteButtonVisible(bool bVisible)
+{
+	if (DeleteButton) DeleteButton->SetVisibility(bVisible && !bEmpty ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }
 
 void UAPCharacterCardWidget::SetCard(int32 InIndex, const FDataTableRowHandle& InCharacterRow, const FText& InName, const FText& InSubText, bool bInEmpty)
 {
 	CardIndex = InIndex;
 	bEmpty = bInEmpty;
+	SetDeleteButtonVisible(false);
 	UTexture2D* Photo = bInEmpty ? EmptyPhoto.LoadSynchronous() : UAPUILibrary::GetCertificatePhoto(InCharacterRow);
 	if (PhotoImage)
 	{

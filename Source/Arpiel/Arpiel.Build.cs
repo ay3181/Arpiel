@@ -31,7 +31,11 @@ public class Arpiel : ModuleRules
 			"NavigationSystem"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] {
+			"AsyncLoadingScreen",
+			"MoviePlayer",
+			"RenderCore"
+		});
 
 		PublicIncludePaths.AddRange(new string[] {
 			"Arpiel"

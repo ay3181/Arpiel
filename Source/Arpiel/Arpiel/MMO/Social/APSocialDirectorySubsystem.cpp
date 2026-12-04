@@ -3,6 +3,7 @@
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/MMO/Core/APMMOLibrary.h"
+#include "Arpiel/MMO/Persistence/APPersistenceLibrary.h"
 #include "Arpiel/MMO/Social/APSocialComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -35,6 +36,7 @@ void UAPSocialDirectorySubsystem::Load()
 		{
 			Accounts = SaveGame->Accounts;
 			FriendRequests = SaveGame->FriendRequests;
+			for (FAPAccountSocialRecord& Account : Accounts) UAPPersistenceLibrary::FixLegacyCharacterRow(Account.CharacterRow);
 		}
 	}
 }

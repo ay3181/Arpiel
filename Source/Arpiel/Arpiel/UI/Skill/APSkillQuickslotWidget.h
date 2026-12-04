@@ -32,6 +32,9 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UProgressBar> UltimateProgressBar;
 private:
 	TWeakObjectPtr<UAPSkillQuickslotComponent> Quickslots;
+	FDataTableRowHandle UltimateGaugeCharacterRow;
+	bool bHasUltimateGaugeCharacterRow = false;
 	void RefreshSlots();
 	void RefreshUltimateProgress();
+	void RefreshUltimateGaugeImage();
 };

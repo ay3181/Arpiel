@@ -80,7 +80,7 @@ public:
 	virtual void Init() override;
 	virtual void Shutdown() override;
 
-	/** Stores the player name chosen during character creation. Empty values fall back to 타마데 치유. */
+	/** Stores the player name chosen during character creation. Empty values fall back to 타마데 치요. */
 	UFUNCTION(BlueprintCallable, Category = "Player|Name") void SetPlayerName(const FString& InFamilyName, const FString& InGivenName);
 	UFUNCTION(BlueprintPure, Category = "Player|Name") FText GetPlayerFamilyName() const;
 	UFUNCTION(BlueprintPure, Category = "Player|Name") FText GetPlayerGivenName() const;
@@ -136,8 +136,8 @@ public:
 	UAPItemDataAsset* ResolveItemDataTableRow(const FDataTableRowHandle& ItemRow);
 
 private:
-	UPROPERTY(Transient) FString PlayerFamilyName = TEXT("타마데");
-	UPROPERTY(Transient) FString PlayerGivenName = TEXT("치유");
+	UPROPERTY(Transient) FString PlayerFamilyName = TEXT("");
+	UPROPERTY(Transient) FString PlayerGivenName = TEXT("");
 	UPROPERTY(Transient) FString PlayerGuildName = TEXT("무소속");
 	UPROPERTY(Transient) FString AccountId;
 	UPROPERTY(Transient) int32 SelectedCharacterSlot = INDEX_NONE;

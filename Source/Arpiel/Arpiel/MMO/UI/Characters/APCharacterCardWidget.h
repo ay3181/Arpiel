@@ -15,6 +15,7 @@ class UTexture2D;
 class UWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPCharacterCardClicked, int32, Index);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAPCharacterCardDeleteClicked, int32, Index);
 
 UCLASS(Abstract, Blueprintable)
 class ARPIEL_API UAPCharacterCardWidget : public UAPUserWidget
@@ -28,10 +29,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Character|Card") void SetSelected(bool bInSelected);
 	UFUNCTION(BlueprintCallable, Category = "Character|Card") void SetRepresentative(bool bRepresentative);
+	/** Enable this only for occupied cards on the character selection screen. */
+	UFUNCTION(BlueprintCallable, Category = "Character|Card") void SetDeleteButtonVisible(bool bVisible);
 	UFUNCTION(BlueprintPure, Category = "Character|Card") int32 GetCardIndex() const { return CardIndex; }
 	UFUNCTION(BlueprintPure, Category = "Character|Card") bool IsEmptyCard() const { return bEmpty; }
 
 	UPROPERTY(BlueprintAssignable, Category = "Character|Card") FAPCharacterCardClicked OnCardClicked;
+	UPROPERTY(BlueprintAssignable, Category = "Character|Card") FAPCharacterCardDeleteClicked OnDeleteClicked;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Character|Card") void OnCardSet(int32 InIndex, UTexture2D* Photo, const FText& InName, bool bInEmpty);
 	UFUNCTION(BlueprintImplementableEvent, Category = "Character|Card") void OnCardSelectionChanged(bool bInSelected);
@@ -40,6 +44,8 @@ protected:
 	virtual void NativeConstruct() override;
 
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> CardButton;
+	/** Optional named button DeleteButton in WBP_CharacterSlotCard. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> DeleteButton;
 	/** ID photo (character table CertificatePortrait). */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> PhotoImage;
 	/** Class weapon icon. */
@@ -56,6 +62,7 @@ protected:
 
 private:
 	UFUNCTION() void HandleClicked() { OnCardClicked.Broadcast(CardIndex); }
+	UFUNCTION() void HandleDeleteClicked() { if (!bEmpty) OnDeleteClicked.Broadcast(CardIndex); }
 	int32 CardIndex = INDEX_NONE;
 	bool bEmpty = true;
 };

@@ -65,6 +65,8 @@ struct ARPIEL_API FAPPlayerSaveData
 	UPROPERTY() TArray<FAPItemRef> QuickslotItems;
 	UPROPERTY() TArray<FName> SkillQuickslotSkills;
 	UPROPERTY() FName UltimateSkill;
+	/** True after this character finishes the first-play tutorial. */
+	UPROPERTY() bool bTutorialCompleted = false;
 
 	UPROPERTY() TArray<FAPQuestProgress> ActiveQuests;
 	UPROPERTY() TArray<FName> CompletedQuests;

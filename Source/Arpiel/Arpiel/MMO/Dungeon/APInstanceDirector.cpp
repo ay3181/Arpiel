@@ -61,7 +61,7 @@ void AAPInstanceDirector::BeginPlay()
 
 void AAPInstanceDirector::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (IsValid(LocalHUD)) LocalHUD->RemoveFromParent();
+	if (IsValid(LocalHUD)) LocalHUD->CloseWindow();
 	LocalHUD = nullptr;
 	Super::EndPlay(EndPlayReason);
 }
@@ -271,7 +271,7 @@ void AAPInstanceDirector::UpdateLocalHUD()
 	}
 	else if (!bLocalInside && IsValid(LocalHUD))
 	{
-		LocalHUD->RemoveFromParent();
+		LocalHUD->CloseWindow();
 		LocalHUD = nullptr;
 	}
 }

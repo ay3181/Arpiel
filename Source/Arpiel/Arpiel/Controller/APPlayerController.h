@@ -7,6 +7,9 @@
 #include "Arpiel/MMO/Social/APSocialComponent.h"
 #include "Arpiel/MMO/Economy/APTradeComponent.h"
 #include "Arpiel/Core/APGameState.h"
+#include "Arpiel/UI/Story/APNPCDialogueData.h"
+#include "Arpiel/UI/Story/APQuestDialogueData.h"
+#include "Components/SlateWrapperTypes.h"
 #include "APPlayerController.generated.h"
 
 class AActor;
@@ -35,6 +38,9 @@ class UAPFriendRequestSendPopupWidget;
 class UAPFriendRequestReceivePopupWidget;
 class UAPWhisperWindowWidget;
 class UAPNotificationPopupWidget;
+class UAPQuestDialogueWidget;
+class AAPStoryDialogueController;
+class UDataTable;
 class UAPTownMapWidget;
 class AAPTownBus;
 class ULevelStreamingDynamic;
@@ -357,6 +363,37 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "UI|Dungeon") TSubclassOf<UAPDungeonReadyCheckWidget> DungeonReadyCheckWidgetClass;
 	/** Party finder board (child of UAPPartyFinderWidget). */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> PartyFinderWidgetClass;
+	/** Shared NPC dialogue rows, NPC character art, and compact dialogue widget. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dialogue") TObjectPtr<UDataTable> NPCDialogueTable;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dialogue") TObjectPtr<UDataTable> NPCDialogueCharacterTable;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dialogue") TSubclassOf<UAPQuestDialogueWidget> NPCDialogueWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dialogue") int32 NPCDialogueZOrder = 25;
+	/** DT_QuestDialogue (FAPQuestDialogueRow): sub-quest offer/report lines and main-quest final offer lines. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dialogue") TObjectPtr<UDataTable> QuestDialogueTable;
+	/**
+	 * Blueprint child of AAPStoryDialogueController with Dialogue Widget Class = WBP_StoryDialogue and the story
+	 * character table set. Spawned locally to play main-quest scripts (OfferStorySceneId / ReportStorySceneId).
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Dialogue") TSubclassOf<AAPStoryDialogueController> QuestStoryControllerClass;
+	UPROPERTY(Transient) TObjectPtr<AAPStoryDialogueController> QuestStoryController;
+	UPROPERTY(Transient) TObjectPtr<UAPQuestDialogueWidget> ActiveNPCDialogueWidget;
+	UPROPERTY(Transient) TObjectPtr<APNPCBase> ActiveDialogueNPC;
+	TArray<const FAPNPCDialogueRow*> ActiveNPCDialogueRows;
+	int32 ActiveNPCDialogueRowIndex = 0;
+	TArray<const FAPQuestDialogueRow*> ActiveQuestDialogueRows;
+	int32 ActiveQuestDialogueRowIndex = 0;
+	FAPQuestDialogueRuntimeState NPCDialogueRuntimeState;
+	FName ActiveNPCQuestId;
+	uint8 ActiveNPCDialogueMode = 0;
+	bool bNPCDialogueIsInitialGroup = false;
+	uint8 PendingStoryFollowUp = 0;
+	ESlateVisibility SavedNPCDialogueVisibility = ESlateVisibility::Visible;
+	bool bWaitingForNPCQuestUpdate = false;
+	bool bActiveQuestIsMain = false;
+	/** The offer follows a main-quest report to the same NPC ("보고" = next "중요 부탁"). */
+	bool bChainedMainOffer = false;
+	bool bQuestStoryActive = false;
+	bool bNPCDialogueWidgetHidden = false;
 	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> PartyFinderAction;
 	UPROPERTY(VisibleAnywhere, Category = "MMO") TObjectPtr<UAPPartyFinderComponent> PartyFinderComponent;
 	UPROPERTY(Transient) TObjectPtr<UAPDungeonEntryWidget> DungeonEntryWidget;
@@ -422,6 +459,41 @@ private:
 	void ToggleGuildWindowInput(const FInputActionValue& Value);
 	void ToggleFriendsWindowInput(const FInputActionValue& Value);
 	void ToggleQuestLogInput(const FInputActionValue& Value);
+	void StartNPCDialogue(APNPCBase* NPC);
+	void ShowNPCInteractionMenu();
+	void ResetNPCQuestFlow();
+	void StartNPCDialogueGroup(FName DialogueId, bool bIsInitialDialogue = false);
+	void AdvanceNPCDialogue();
+	void PresentNPCDialogueRow(const FAPNPCDialogueRow& Row);
+	void StartQuestOffer(FName QuestId, bool bChainedFromReport);
+	void PresentQuestOffer();
+	void PresentQuestOfferChoices(FAPQuestDialogueViewData ViewData);
+	void StartQuestReport(FName QuestId);
+	void FinishQuestReport();
+	void StartQuestDialogueLines(EAPQuestDialoguePhase Phase);
+	void AdvanceQuestDialogueLines();
+	FAPQuestDialogueViewData MakeNPCFallbackView(const FText& Text) const;
+	bool PlayQuestStory(FName SceneId, uint8 FollowUp);
+	void UnbindQuestStory();
+	void SetNPCDialogueWidgetHidden(bool bShouldHide);
+	void RefreshNPCInteractionMenu();
+	void ClearNPCDialogue(bool bCloseWidget);
+	UFUNCTION()
+	void HandleQuestStoryFinished(FName SceneId);
+	UFUNCTION()
+	void HandleQuestStoryCancelled(FName SceneId);
+	UFUNCTION() 
+	void HandleNPCDialogueChoice(FAPNPCDialogueChoice Choice);
+	UFUNCTION()
+	void HandleNPCDialogueAdvance();
+	UFUNCTION()
+	void HandleNPCDialogueClosed();
+	UFUNCTION()
+	void HandleNPCQuestAccepted();
+	UFUNCTION()
+	void HandleNPCQuestDeclined();
+	UFUNCTION()
+	void HandleNPCQuestLogChanged();
 
 	UFUNCTION(Server, Reliable) void ServerCastSkill(FName SkillId, FVector_NetQuantize Center, AActor* TargetActor);
 	UFUNCTION(Server, Reliable) void ServerInteractWorldObject(AActor* Target);

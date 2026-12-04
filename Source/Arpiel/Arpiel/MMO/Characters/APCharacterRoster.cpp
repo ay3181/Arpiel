@@ -2,6 +2,7 @@
 
 #include "Arpiel/Character/Player/PlayerCharacterData.h"
 #include "Arpiel/Core/APGameInstance.h"
+#include "Arpiel/MMO/Persistence/APPersistenceLibrary.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/SecureHash.h"
 
@@ -23,7 +24,11 @@ void UAPCharacterRoster::LoadForCurrentAccount()
 	Slots.SetNum(SlotCount);
 	if (const UAPCharacterRosterSaveGame* Save = Cast<UAPCharacterRosterSaveGame>(UGameplayStatics::LoadGameFromSlot(MakeRosterSaveSlot(AccountId), 0)))
 	{
-		for (int32 Index = 0; Index < FMath::Min(SlotCount, Save->Slots.Num()); ++Index) Slots[Index] = Save->Slots[Index];
+		for (int32 Index = 0; Index < FMath::Min(SlotCount, Save->Slots.Num()); ++Index)
+		{
+			Slots[Index] = Save->Slots[Index];
+			UAPPersistenceLibrary::FixLegacyCharacterRow(Slots[Index].CharacterRow);
+		}
 		RepresentativeSlot = Save->RepresentativeSlot;
 	}
 	if (!Slots.IsValidIndex(RepresentativeSlot) || !Slots[RepresentativeSlot].bOccupied)
@@ -131,6 +136,33 @@ bool UAPCharacterRoster::SelectCharacter(int32 Index)
 	GameInstance->SetSelectedPlayerCharacterData(Slot.CharacterRow);
 	GameInstance->SetSelectedCharacterSlot(Index);
 	SelectedSlot = Index;
+	return true;
+}
+
+bool UAPCharacterRoster::DeleteCharacter(int32 Index)
+{
+	LoadForCurrentAccount();
+	if (!Slots.IsValidIndex(Index) || !Slots[Index].bOccupied) return false;
+	UAPCharacterRosterSaveGame* Save = Cast<UAPCharacterRosterSaveGame>(UGameplayStatics::CreateSaveGameObject(UAPCharacterRosterSaveGame::StaticClass()));
+	if (!Save) return false;
+	Save->Slots = Slots;
+	Save->Slots[Index] = FAPCharacterSlot();
+	Save->RepresentativeSlot = RepresentativeSlot == Index
+		? Save->Slots.IndexOfByPredicate([](const FAPCharacterSlot& Entry) { return Entry.bOccupied; })
+		: RepresentativeSlot;
+	if (!UGameplayStatics::SaveGameToSlot(Save, MakeRosterSaveSlot(LoadedAccountId), 0)) return false;
+	Slots[Index] = FAPCharacterSlot();
+	RepresentativeSlot = Save->RepresentativeSlot;
+	if (SelectedSlot == Index)
+	{
+		SelectedSlot = INDEX_NONE;
+		if (UAPGameInstance* GameInstance = Cast<UAPGameInstance>(GetGameInstance()))
+		{
+			GameInstance->SetSelectedCharacterSlot(INDEX_NONE);
+			GameInstance->ClearPendingPlayerState();
+		}
+	}
+	OnRosterChanged.Broadcast();
 	return true;
 }
 

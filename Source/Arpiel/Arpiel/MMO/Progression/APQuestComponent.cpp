@@ -114,6 +114,22 @@ TArray<FName> UAPQuestComponent::GetAllAvailableQuests() const
 	return Result;
 }
 
+FName UAPQuestComponent::FindNextMainQuestFromNpc(FName CompletedQuestId, FName NpcId) const
+{
+	const UDataTable* Table = GetQuestTable();
+	const AAPPlayerState* Player = GetOwningPlayerState();
+	if (!Table || !Player || CompletedQuestId.IsNone() || NpcId.IsNone()) return NAME_None;
+	for (const FName& RowName : Table->GetRowNames())
+	{
+		const FAPQuestRow* Quest = FindQuest(RowName);
+		if (!Quest || Quest->QuestType != EAPQuestType::Main || Quest->PrerequisiteQuest != CompletedQuestId || Quest->GiverNpcId != NpcId) continue;
+		if (IsQuestActive(RowName) || (IsQuestCompleted(RowName) && !Quest->bRepeatable)) continue;
+		if (Player->GetCharacterLevel() < Quest->RequiredLevel) continue;
+		return RowName;
+	}
+	return NAME_None;
+}
+
 TArray<FName> UAPQuestComponent::GetTurnInQuestsForNpc(FName NpcId) const
 {
 	TArray<FName> Result;

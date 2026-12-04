@@ -68,15 +68,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
 	TSubclassOf<UAPStoryDialogueWidget> DialogueWidgetClass;
 
-	/** Legacy story table. Used for Mage until a class entry is configured. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
-	TObjectPtr<UDataTable> StoryDialogueTable;
-
-	/** Story rows for each playable class. Configure this on the shared dialogue Blueprint. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
-	TMap<EAPCharacterClass, TObjectPtr<UDataTable>> StoryTablesByClass;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
+	/** Speaker portraits and expressions keyed by character ID; dialogue rows come from the selected player's character data row. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup", meta = (DisplayName = "Story Character Table (speaker portraits)"))
 	TObjectPtr<UDataTable> CharacterTable;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Story Dialogue|Setup")
@@ -133,6 +126,7 @@ private:
 
 	void ClearActiveStory();
 	void FinishStory();
+	void AcceptQuestAttachedToConfirmedRow();
 	bool ResolvePlayerStory(const APlayerController* InPlayerController, UDataTable*& OutTable, FName& OutPlayerCharacterId) const;
 
 	TArray<const FAPStoryDialogueRow*> ActiveRows;
@@ -141,6 +135,8 @@ private:
 	TObjectPtr<UAPStoryDialogueWidget> ActiveWidget;
 	FAPStoryDialogueRuntimeState RuntimeState;
 	FName ActiveSceneId;
+	FName PendingQuestIdToAcceptOnConfirm;
+	TWeakObjectPtr<APlayerController> ActiveStoryPlayerController;
 	TArray<FName> ActiveChoiceTargets;
 	int32 NextRowIndex = 0;
 	bool bIsStoryPlaying = false;

@@ -40,7 +40,7 @@ AAPPlayerState* UAPMMOLibrary::FindPlayerByName(const UObject* WorldContextObjec
 	// "성이름" typed without the space.
 	for (AAPPlayerState* Player : Players) if (NamesMatch(Player->GetCharacterName(), Wanted)) return Player;
 	for (AAPPlayerState* Player : Players) if (Player->GetPlayerName().Equals(Wanted, ESearchCase::IgnoreCase)) return Player;
-	// Allow given name only ("치유") when it is unique.
+	// Allow given name only ("치요") when it is unique.
 	AAPPlayerState* Unique = nullptr;
 	for (AAPPlayerState* Player : Players)
 	{

@@ -51,7 +51,7 @@ UAPUserWidget* UAPUIManagerSubsystem::ToggleWidget(TSubclassOf<UAPUserWidget> Wi
 	}
 	if (UAPUserWidget* ExistingWidget = FindOpenWidget(WidgetClass))
 	{
-		RemoveWidgetFromStack(ExistingWidget, true);
+		CloseWidget(ExistingWidget);
 		return nullptr;
 	}
 	return PushWidget(WidgetClass, ZOrder);
@@ -59,7 +59,10 @@ UAPUserWidget* UAPUIManagerSubsystem::ToggleWidget(TSubclassOf<UAPUserWidget> Wi
 
 bool UAPUIManagerSubsystem::CloseWidget(UAPUserWidget* Widget)
 {
-	return RemoveWidgetFromStack(Widget, true);
+	if (!IsValid(Widget) || Widget->IsPopRequested()) return false;
+	Widget->SetPopRequested(true);
+	Widget->OnPopRequested();
+	return true;
 }
 
 UAPUserWidget* UAPUIManagerSubsystem::OpenWidget(TSubclassOf<UAPUserWidget> WidgetClass, const int32 ZOrder)
@@ -99,14 +102,24 @@ bool UAPUIManagerSubsystem::RequestPopWidget()
 
 bool UAPUIManagerSubsystem::CompletePopWidget(UAPUserWidget* Widget)
 {
-	return RemoveWidgetFromStack(Widget, false);
+	if (!IsValid(Widget)) return false;
+	if (WidgetStack.Contains(Widget)) return RemoveWidgetFromStack(Widget, false);
+	Widget->SetPopRequested(false);
+	Widget->OnPopped();
+	Widget->RemoveFromParent();
+	return true;
 }
 
 void UAPUIManagerSubsystem::PopAllWidgets()
 {
 	while (UAPUserWidget* TopWidget = GetTopWidget())
 	{
-		RemoveWidgetFromStack(TopWidget, true);
+		if (!TopWidget->IsPopRequested())
+		{
+			TopWidget->SetPopRequested(true);
+			TopWidget->OnPopRequested();
+		}
+		if (WidgetStack.Contains(TopWidget)) RemoveWidgetFromStack(TopWidget, true);
 	}
 	CleanInvalidWidgetsFromStack();
 }

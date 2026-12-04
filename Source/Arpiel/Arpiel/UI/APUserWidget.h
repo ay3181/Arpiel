@@ -63,7 +63,7 @@ protected:
 
 	/** The player can move this window with the mouse. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "UI|Drag")
-	bool bDraggableWindow = true;
+	bool bDraggableWindow = false;
 
 	/** Keep the dragged position while the game runs (stored per widget class in the UI manager). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "UI|Drag", meta = (EditCondition = "bDraggableWindow"))

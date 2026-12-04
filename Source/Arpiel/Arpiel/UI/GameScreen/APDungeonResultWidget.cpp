@@ -48,7 +48,7 @@ bool UAPDungeonResultWidget::ReturnToTown()
 		{
 			APController->ServerLeaveInstance();
 			bReturningToTown = true;
-			RemoveFromParent();
+			CloseWindow();
 			return true;
 		}
 		return false;

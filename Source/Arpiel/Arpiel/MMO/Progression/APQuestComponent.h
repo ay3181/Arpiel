@@ -39,6 +39,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Quest") TArray<FName> GetAllAvailableQuests() const;
 	/** Active quests that are complete and can be handed in at this NPC. */
 	UFUNCTION(BlueprintPure, Category = "Quest") TArray<FName> GetTurnInQuestsForNpc(FName NpcId) const;
+	/**
+	 * Main quest that continues from CompletedQuestId (its PrerequisiteQuest) and is given by NpcId.
+	 * Ignores the prerequisite itself, so it can be called before the turn-in finishes. None = no such quest.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Quest") FName FindNextMainQuestFromNpc(FName CompletedQuestId, FName NpcId) const;
 	/** "3 / 10" style progress of one objective. */
 	UFUNCTION(BlueprintPure, Category = "Quest") int32 GetObjectiveProgress(FName QuestId, int32 ObjectiveIndex) const;
 

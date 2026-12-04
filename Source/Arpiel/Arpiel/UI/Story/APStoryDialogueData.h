@@ -97,6 +97,10 @@ struct FAPStoryDialogueRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue", meta = (MultiLine = "true"))
 	FText DialogueText;
 
+	/** Accepted after the player confirms this line by advancing the story. Leave blank on ordinary rows. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Quest")
+	FName QuestIdToAcceptOnConfirm;
+
 	/** Optional explicit destination after this line. Blank continues to the next Order. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Story Dialogue|Branching")
 	FName NextRow;

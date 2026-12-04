@@ -30,5 +30,7 @@ protected:
 
 private:
 	void HandleProfileChanged();
+	void BindPlayerStateProfile(AAPPlayerState* PlayerState);
+	TWeakObjectPtr<AAPPlayerState> BoundPlayerState;
 	TWeakObjectPtr<AAPPlayerState> ViewedPlayer;
 };

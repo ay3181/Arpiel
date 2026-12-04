@@ -11,7 +11,9 @@
 AAPZonePortal::AAPZonePortal()
 {
 	PrimaryActorTick.bCanEverTick = false;
-	bReplicates = false;
+	// Portal actors are passed to server RPCs by the interaction and confirmation flows.
+	// They must be network-addressable so clients' actor references resolve on the server.
+	bReplicates = true;
 	TriggerBox = CreateDefaultSubobject<UBoxComponent>(TEXT("TriggerBox"));
 	TriggerBox->SetBoxExtent(FVector(100.0f, 100.0f, 150.0f));
 	TriggerBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -44,7 +46,11 @@ bool AAPZonePortal::UsePortal(AAPPlayerState* Player)
 		UAPMMOLibrary::Notify(Player, TEXT("던전 입구입니다. 상호작용해서 입장 창을 열어 주세요."));
 		return false;
 	}
-	if (TargetMap.IsNull()) return false;
+	if (TargetMap.IsNull())
+	{
+		UAPMMOLibrary::Notify(Player, TEXT("포탈 목적지 맵(Target Map)이 지정되지 않았습니다."));
+		return false;
+	}
 	if (Player->GetCharacterLevel() < RequiredLevel)
 	{
 		UAPMMOLibrary::Notify(Player, FString::Printf(TEXT("레벨 %d 이상만 입장할 수 있습니다."), RequiredLevel));

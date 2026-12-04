@@ -24,6 +24,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Session")
 	TSoftObjectPtr<UWorld> TownMap;
 
+	/** Map opened for a character whose tutorial has not been completed. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Session")
+	TSoftObjectPtr<UWorld> TutorialMap;
+
 	/** Server autosaves every connected player this often (seconds). 0 disables autosave (logout/travel still save). */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "Session", meta = (ClampMin = "0.0"))
 	float AutosaveInterval = 60.0f;

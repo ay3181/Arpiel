@@ -3,6 +3,7 @@
 #include "Arpiel/Character/Player/APPlayerState.h"
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/MMO/Core/APMMOLibrary.h"
+#include "Arpiel/MMO/Persistence/APPersistenceLibrary.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -28,6 +29,11 @@ void UAPGuildSubsystem::Load()
 		if (const UAPGuildSaveGame* SaveGame = Cast<UAPGuildSaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0)))
 		{
 			Guilds = SaveGame->Guilds;
+			for (FAPGuildRecord& Guild : Guilds)
+			{
+				for (FAPGuildMemberRecord& Member : Guild.Members) UAPPersistenceLibrary::FixLegacyCharacterRow(Member.CharacterRow);
+				for (FAPGuildApplicationRecord& Application : Guild.Applications) UAPPersistenceLibrary::FixLegacyCharacterRow(Application.CharacterRow);
+			}
 		}
 	}
 }

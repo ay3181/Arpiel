@@ -45,6 +45,25 @@ AActor* AAPGameMode::ChoosePlayerStart_Implementation(AController* Player)
 	return Super::ChoosePlayerStart_Implementation(Player);
 }
 
+UClass* AAPGameMode::GetDefaultPawnClassForController_Implementation(AController* InController)
+{
+	// PostLogin sets the profile (character row) before Super::PostLogin spawns the pawn,
+	// and respawn / dungeon entry also come through here.
+	if (const AAPPlayerState* PlayerState = InController ? InController->GetPlayerState<AAPPlayerState>() : nullptr)
+	{
+		FPlayerCharacterDataRow CharacterData;
+		if (PlayerState->GetCharacterData(CharacterData) && !CharacterData.CharacterBlueprint.IsNull())
+		{
+			if (UClass* CharacterClass = CharacterData.CharacterBlueprint.LoadSynchronous())
+			{
+				return CharacterClass;
+			}
+			UE_LOG(LogTemp, Warning, TEXT("CharacterBlueprint '%s' could not be loaded; using DefaultPawnClass."), *CharacterData.CharacterBlueprint.ToString());
+		}
+	}
+	return Super::GetDefaultPawnClassForController_Implementation(InController);
+}
+
 APawn* AAPGameMode::SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform)
 {
 	UClass* PawnClass = NewPlayer ? GetDefaultPawnClassForController(NewPlayer) : nullptr;

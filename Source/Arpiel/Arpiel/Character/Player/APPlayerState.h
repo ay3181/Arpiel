@@ -234,8 +234,8 @@ protected:
 	/** Player class. None = not chosen yet (every weapon allowed). Set per character Blueprint or via SetCharacterClass. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_CharacterClass, Category = "RPG|Class") EAPCharacterClass CharacterClass = EAPCharacterClass::None;
 
-	/** Mana regenerated per second in dungeons, as a fraction of MaxMana including equipment (0.015 = 1.5%/s). */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Stats", meta = (ClampMin = "0.0")) float ManaRegenPercentPerSecond = 0.015f;
+	/** Mana regenerated per second in dungeons, as a fraction of MaxMana including equipment (0.002 = 0.2%/s = 1% every 5s). 0 = no regeneration. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Stats", meta = (ClampMin = "0.0")) float ManaRegenPercentPerSecond = 0.002f;
 
 	/** DataTable using FAPSkillDataRow. Row name = skill ID. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "RPG|Skill") TObjectPtr<UDataTable> SkillDataTable;

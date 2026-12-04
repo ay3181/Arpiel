@@ -7,6 +7,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Blueprint/WidgetTree.h"
 
 TArray<UWidget*> UAPUILibrary::GetDesignerWidgets(UObject* BlueprintAsset)
@@ -32,6 +33,60 @@ bool UAPUILibrary::ApplyCharacterPreview(const UObject* WorldContextObject, cons
 		{
 			Mesh->SetSkeletalMeshAsset(Data->SkeletalMesh);
 			Mesh->SetAnimInstanceClass(Data->AnimationBlueprint);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UAPUILibrary::ApplyCharacterTitlePreview(const UObject* WorldContextObject, const FDataTableRowHandle& CharacterRow, FName ActorTag, bool bCreationPreview)
+{
+	if (ActorTag.IsNone() || CharacterRow.IsNull()) return false;
+	const FPlayerCharacterDataRow* Data = CharacterRow.GetRow<FPlayerCharacterDataRow>(TEXT("TitleCharacterPreview"));
+	if (!Data || !Data->SkeletalMesh) return false;
+
+	TArray<AActor*> Actors;
+	UGameplayStatics::GetAllActorsWithTag(WorldContextObject, ActorTag, Actors);
+	for (AActor* Actor : Actors)
+	{
+		if (USkeletalMeshComponent* Mesh = Actor->FindComponentByClass<USkeletalMeshComponent>())
+		{
+			Mesh->SetSkeletalMeshAsset(Data->SkeletalMesh);
+			const TSubclassOf<UAnimInstance> PreviewAnimBP = Data->TitleAnimationBlueprint
+				? Data->TitleAnimationBlueprint : Data->AnimationBlueprint;
+			if (PreviewAnimBP)
+			{
+				Mesh->SetAnimInstanceClass(PreviewAnimBP);
+			}
+
+			UAnimInstance* AnimInstance = Mesh->GetAnimInstance();
+			if (!AnimInstance) return false;
+			AnimInstance->Montage_Stop(0.25f);
+			UAnimMontage* Montage = bCreationPreview ? Data->TitleCreateMontage : Data->TitleSelectMontage;
+			if (Montage)
+			{
+				AnimInstance->Montage_Play(Montage, 1.0f, EMontagePlayReturnType::MontageLength, 0.25f, true);
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UAPUILibrary::ClearCharacterPreview(const UObject* WorldContextObject, FName ActorTag)
+{
+	if (ActorTag.IsNone()) return false;
+	TArray<AActor*> Actors;
+	UGameplayStatics::GetAllActorsWithTag(WorldContextObject, ActorTag, Actors);
+	for (AActor* Actor : Actors)
+	{
+		if (USkeletalMeshComponent* Mesh = Actor->FindComponentByClass<USkeletalMeshComponent>())
+		{
+			if (UAnimInstance* AnimInstance = Mesh->GetAnimInstance())
+			{
+				AnimInstance->Montage_Stop(0.2f);
+			}
+			Mesh->SetSkeletalMeshAsset(nullptr);
 			return true;
 		}
 	}

@@ -32,7 +32,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Chat") EAPChatChannel GetActiveChannel() const { return ActiveChannel; }
 	UFUNCTION(BlueprintPure, Category = "Chat") UAPChatComponent* GetChatComponent() const;
 
-	/** "[파티] 타마데 치유: 안녕" style line. */
+	/** "[파티] 타마데 치요: 안녕" style line. */
 	UFUNCTION(BlueprintPure, Category = "Chat") static FText FormatMessage(const FAPChatMessage& Message);
 	/** Suggested color per channel (override freely in the WBP). */
 	UFUNCTION(BlueprintPure, Category = "Chat") static FLinearColor GetChannelColor(EAPChatChannel Channel);

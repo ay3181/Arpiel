@@ -55,9 +55,40 @@
 #include "Arpiel/MMO/World/APTownBus.h"
 #include "Arpiel/MMO/World/APTownTypes.h"
 #include "Arpiel/UI/Character/APCharacterWidget.h"
+#include "Arpiel/UI/Story/APQuestDialogueWidget.h"
+#include "Arpiel/UI/Story/APQuestDialogueData.h"
+#include "Arpiel/Gameplay/APStoryDialogueController.h"
+#include "Arpiel/Core/APGameInstance.h"
+#include "Engine/DataTable.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Arpiel/UI/Common/APNotificationPopupWidget.h"
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
+
+namespace APNPCDialogueMode
+{
+	constexpr uint8 Menu = 0;
+	/** "대화": DT_NPCDialogue group. */
+	constexpr uint8 GeneralScript = 1;
+	/** DT_QuestDialogue Offer rows (sub quest offer, or main quest final lines). */
+	constexpr uint8 QuestOfferLines = 2;
+	/** DT_QuestDialogue Report rows (sub quest report). */
+	constexpr uint8 QuestReportLines = 3;
+	/** Accept (and, for sub quests, Decline) shown. */
+	constexpr uint8 QuestOfferPrompt = 4;
+	/** Main quest script playing in WBP_StoryDialogue; the NPC widget is hidden. */
+	constexpr uint8 QuestStory = 5;
+	constexpr uint8 WaitingForQuest = 6;
+}
+
+namespace APQuestStoryFollowUp
+{
+	constexpr uint8 None = 0;
+	/** After the offer script: DT_QuestDialogue Offer rows, then Accept only. */
+	constexpr uint8 OfferLines = 1;
+	/** After the report script: turn in and end the conversation. */
+	constexpr uint8 FinishReport = 2;
+}
 
 AAPPlayerController::AAPPlayerController()
 {
@@ -67,6 +98,12 @@ AAPPlayerController::AAPPlayerController()
 	SocialComponent = CreateDefaultSubobject<UAPSocialComponent>(TEXT("Social"));
 	TradeComponent = CreateDefaultSubobject<UAPTradeComponent>(TEXT("Trade"));
 	PartyFinderComponent = CreateDefaultSubobject<UAPPartyFinderComponent>(TEXT("PartyFinder"));
+	static ConstructorHelpers::FObjectFinder<UDataTable> NPCDialogueTableAsset(TEXT("/Game/Arpiel/DataTable/Dialogue/DT_NPCDialogue.DT_NPCDialogue"));
+	if (NPCDialogueTableAsset.Succeeded()) NPCDialogueTable = NPCDialogueTableAsset.Object;
+	static ConstructorHelpers::FObjectFinder<UDataTable> NPCCharacterTableAsset(TEXT("/Game/Arpiel/DataTable/Dialogue/DT_StoryCharacter.DT_StoryCharacter"));
+	if (NPCCharacterTableAsset.Succeeded()) NPCDialogueCharacterTable = NPCCharacterTableAsset.Object;
+	static ConstructorHelpers::FClassFinder<UAPQuestDialogueWidget> NPCDialogueWidgetAsset(TEXT("/Game/Arpiel/UI/GameScreen/Dialogue/WBP_QuestDialogueWidget"));
+	if (NPCDialogueWidgetAsset.Succeeded()) NPCDialogueWidgetClass = NPCDialogueWidgetAsset.Class;
 }
 
 void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& Source)
@@ -123,6 +160,10 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	DungeonEntryWidgetClass = Source.DungeonEntryWidgetClass;
 	DungeonReadyCheckWidgetClass = Source.DungeonReadyCheckWidgetClass;
 	PartyFinderWidgetClass = Source.PartyFinderWidgetClass;
+	NPCDialogueTable = Source.NPCDialogueTable;
+	NPCDialogueCharacterTable = Source.NPCDialogueCharacterTable;
+	NPCDialogueWidgetClass = Source.NPCDialogueWidgetClass;
+	NPCDialogueZOrder = Source.NPCDialogueZOrder;
 	PartyFinderAction = Source.PartyFinderAction;
 	PlayerContextMenuWidgetClass = Source.PlayerContextMenuWidgetClass;
 	ProfileViewWidgetClass = Source.ProfileViewWidgetClass;
@@ -192,18 +233,24 @@ void AAPPlayerController::HandleInstanceChanged()
 	if (UAPInstanceSubsystem* Instances = UAPInstanceSubsystem::Get(this)) Instances->RefreshLocalIsolation();
 	RefreshGameScreen();
 	const AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
-	if (APState && !APState->IsInDungeonInstance() && IsValid(DungeonResultWidget)) DungeonResultWidget->RemoveFromParent();
+	if (APState && !APState->IsInDungeonInstance() && IsValid(DungeonResultWidget)) DungeonResultWidget->CloseWindow();
 }
 
 void AAPPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearNPCDialogue(true);
+	if (IsValid(QuestStoryController))
+	{
+		QuestStoryController->Destroy();
+		QuestStoryController = nullptr;
+	}
 	const TArray<UUserWidget*> OwnedWidgets = { ChatWidget.Get(), RespawnWidget.Get(), TradeWidget.Get(), ShopWidget.Get(), InvitePopupWidget.Get(), ActivePortalPopup.Get(), DungeonEntryWidget.Get(), DungeonReadyCheckWidget.Get(),
 		PlayerContextMenu.Get(), ProfileViewWidget.Get(), FriendRequestPopup.Get(), WhisperWindow.Get(), NotificationPopupWidget.Get(), TownMapWidget.Get() };
 	NotificationQueue.Reset();
 	if (AAPPlayerState* Previous = BoundPlayerState.Get()) Previous->OnInstanceChanged.Remove(InstanceChangedHandle);
 	for (UUserWidget* Widget : OwnedWidgets)
 	{
-		if (IsValid(Widget)) Widget->RemoveFromParent();
+		if (UAPUserWidget* APWidget = Cast<UAPUserWidget>(Widget); IsValid(APWidget)) APWidget->CloseWindow();
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -231,7 +278,7 @@ void AAPPlayerController::RefreshGameScreen()
 
 	if (IsValid(GameScreenWidget))
 	{
-		GameScreenWidget->RemoveFromParent();
+		GameScreenWidget->CloseWindow();
 		GameScreenWidget = nullptr;
 	}
 
@@ -257,7 +304,8 @@ void AAPPlayerController::ToggleCharacterWindow()
 {
 	if (IsValid(CharacterWidget) && CharacterWidget->IsInViewport())
 	{
-		CharacterWidget->RemoveFromParent();
+		if (UAPUserWidget* APWidget = Cast<UAPUserWidget>(CharacterWidget)) APWidget->CloseWindow();
+		else CharacterWidget->RemoveFromParent();
 		CharacterWidget = nullptr;
 		return;
 	}
@@ -417,12 +465,7 @@ void AAPPlayerController::Interact(AActor* Target)
 		{
 			if (UAPQuestComponent* Quests = APState->GetQuests()) Quests->NotifyTalkedTo(NPC);
 		}
-		if (AAPShopNPC* Shop = Cast<AAPShopNPC>(NPC)) OpenShop(Shop);
-		if (AAPDungeonNPC* DungeonNpc = Cast<AAPDungeonNPC>(NPC))
-		{
-			if (!DungeonNpc->RegionId.IsNone()) OpenDungeonRegion(DungeonNpc->RegionId, DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
-			else OpenDungeonEntry(DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
-		}
+		StartNPCDialogue(NPC);
 		return;
 	}
 	if (AAPTownBus* Bus = Cast<AAPTownBus>(Target))
@@ -447,6 +490,665 @@ void AAPPlayerController::Interact(AActor* Target)
 		return;
 	}
 	if (Cast<AAPLootDrop>(Target)) ServerInteractWorldObject(Target);
+}
+
+void AAPPlayerController::StartNPCDialogue(APNPCBase* NPC)
+{
+	if (!IsLocalController() || !IsValid(NPC))
+	{
+		return;
+	}
+	if (!NPCDialogueWidgetClass || !IsValid(NPCDialogueCharacterTable))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("NPC dialogue needs WBP_QuestDialogueWidget and DT_StoryCharacter assigned."));
+		NPC->EndInteraction(GetPawn());
+		return;
+	}
+	if (IsValid(ActiveNPCDialogueWidget)) ClearNPCDialogue(true);
+
+	UGameInstance* GameInstance = GetGameInstance();
+	UAPUIManagerSubsystem* UIManager = IsValid(GameInstance) ? GameInstance->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (!IsValid(UIManager))
+	{
+		NPC->EndInteraction(GetPawn());
+		return;
+	}
+
+	ActiveDialogueNPC = NPC;
+	ActiveNPCDialogueWidget = Cast<UAPQuestDialogueWidget>(UIManager->PushWidget(NPCDialogueWidgetClass, NPCDialogueZOrder));
+	if (!IsValid(ActiveNPCDialogueWidget))
+	{
+		ActiveDialogueNPC = nullptr;
+		NPC->EndInteraction(GetPawn());
+		return;
+	}
+
+	ActiveNPCDialogueWidget->OnDialogueOptionSelected.AddUniqueDynamic(this, &ThisClass::HandleNPCDialogueChoice);
+	ActiveNPCDialogueWidget->OnAdvanceRequested.AddUniqueDynamic(this, &ThisClass::HandleNPCDialogueAdvance);
+	ActiveNPCDialogueWidget->OnCloseRequested.AddUniqueDynamic(this, &ThisClass::HandleNPCDialogueClosed);
+	ActiveNPCDialogueWidget->OnQuestAccepted.AddUniqueDynamic(this, &ThisClass::HandleNPCQuestAccepted);
+	ActiveNPCDialogueWidget->OnQuestDeclined.AddUniqueDynamic(this, &ThisClass::HandleNPCQuestDeclined);
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+	{
+		if (UAPQuestComponent* Quests = APState->GetQuests())
+		{
+			Quests->OnQuestLogChanged.AddUniqueDynamic(this, &ThisClass::HandleNPCQuestLogChanged);
+		}
+	}
+
+	NPCDialogueRuntimeState = FAPQuestDialogueRuntimeState();
+	StartNPCDialogueGroup(NPC->GetInitialDialogueId(), true);
+}
+
+void AAPPlayerController::ResetNPCQuestFlow()
+{
+	ActiveNPCDialogueRows.Reset();
+	ActiveNPCDialogueRowIndex = 0;
+	ActiveQuestDialogueRows.Reset();
+	ActiveQuestDialogueRowIndex = 0;
+	ActiveNPCQuestId = NAME_None;
+	bActiveQuestIsMain = false;
+	bChainedMainOffer = false;
+	ActiveNPCDialogueMode = APNPCDialogueMode::Menu;
+	bNPCDialogueIsInitialGroup = false;
+}
+
+void AAPPlayerController::ShowNPCInteractionMenu()
+{
+	if (!IsValid(ActiveDialogueNPC) || !IsValid(ActiveNPCDialogueWidget)) return;
+
+	ResetNPCQuestFlow();
+	TArray<FAPNPCDialogueChoice> TurnInChoices;
+	TArray<FAPNPCDialogueChoice> AvailableQuestChoices;
+	TArray<FAPNPCDialogueChoice> ExtraChoices;
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+	{
+		if (UAPQuestComponent* Quests = APState->GetQuests())
+		{
+			// Main-story quests are listed before sub quests in each group.
+			auto AddQuestChoices = [Quests](const TArray<FName>& QuestIds, const EAPNPCDialogueChoiceType ChoiceType, TArray<FAPNPCDialogueChoice>& OutChoices)
+			{
+				for (const EAPQuestType WantedType : { EAPQuestType::Main, EAPQuestType::Sub })
+				{
+					for (const FName QuestId : QuestIds)
+					{
+						FAPQuestRow Quest;
+						if (!Quests->GetQuestData(QuestId, Quest) || Quest.QuestType != WantedType) continue;
+						FAPNPCDialogueChoice& Choice = OutChoices.AddDefaulted_GetRef();
+						Choice.ChoiceType = ChoiceType;
+						Choice.TargetId = QuestId;
+						if (ChoiceType == EAPNPCDialogueChoiceType::QuestReport)
+						{
+							Choice.ChoiceText = FText::Format(NSLOCTEXT("NPCDialogue", "ReportQuestChoice", "보고: {0}"), Quest.Title);
+						}
+						else if (Quest.QuestType == EAPQuestType::Main)
+						{
+							Choice.ChoiceText = FText::Format(NSLOCTEXT("NPCDialogue", "OfferMainQuestChoice", "중요 부탁: {0}"), Quest.Title);
+						}
+						else
+						{
+							Choice.ChoiceText = FText::Format(NSLOCTEXT("NPCDialogue", "OfferQuestChoice", "부탁: {0}"), Quest.Title);
+						}
+					}
+				}
+			};
+			AddQuestChoices(Quests->GetTurnInQuestsForNpc(ActiveDialogueNPC->GetNpcId()), EAPNPCDialogueChoiceType::QuestReport, TurnInChoices);
+			AddQuestChoices(Quests->GetAvailableQuestsFromNpc(ActiveDialogueNPC->GetNpcId()), EAPNPCDialogueChoiceType::QuestOffer, AvailableQuestChoices);
+		}
+	}
+	if (Cast<AAPShopNPC>(ActiveDialogueNPC))
+	{
+		FAPNPCDialogueChoice& Choice = ExtraChoices.AddDefaulted_GetRef();
+		Choice.ChoiceText = NSLOCTEXT("NPCDialogue", "OpenShopChoice", "상점 이용");
+		Choice.ChoiceType = EAPNPCDialogueChoiceType::OpenShop;
+	}
+	if (Cast<AAPDungeonNPC>(ActiveDialogueNPC))
+	{
+		FAPNPCDialogueChoice& Choice = ExtraChoices.AddDefaulted_GetRef();
+		Choice.ChoiceText = NSLOCTEXT("NPCDialogue", "OpenDungeonChoice", "던전 입장");
+		Choice.ChoiceType = EAPNPCDialogueChoiceType::OpenDungeon;
+	}
+
+	ActiveNPCDialogueWidget->SetNPCInteractionChoices(ActiveDialogueNPC->ChooseRandomDialogueId(), TurnInChoices, AvailableQuestChoices, ExtraChoices);
+
+}
+
+// ---------------------------------------------------------------- "대화" (DT_NPCDialogue)
+
+void AAPPlayerController::StartNPCDialogueGroup(const FName DialogueId, const bool bIsInitialDialogue)
+{
+	if (!IsValid(ActiveNPCDialogueWidget)) return;
+
+	ActiveNPCDialogueRows.Reset();
+	if (!DialogueId.IsNone() && IsValid(NPCDialogueTable) && NPCDialogueTable->GetRowStruct() == FAPNPCDialogueRow::StaticStruct())
+	{
+		TArray<FAPNPCDialogueRow*> Rows;
+		NPCDialogueTable->GetAllRows(TEXT("Start NPC dialogue group"), Rows);
+		for (const FAPNPCDialogueRow* Row : Rows)
+		{
+			if (Row && Row->DialogueId == DialogueId) ActiveNPCDialogueRows.Add(Row);
+		}
+		ActiveNPCDialogueRows.Sort([](const FAPNPCDialogueRow& A, const FAPNPCDialogueRow& B) { return A.Order < B.Order; });
+	}
+	if (ActiveNPCDialogueRows.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("NPC dialogue group '%s' has no rows in DT_NPCDialogue."), *DialogueId.ToString());
+		ShowNPCInteractionMenu();
+		return;
+	}
+
+	ActiveNPCDialogueMode = APNPCDialogueMode::GeneralScript;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+	ActiveNPCDialogueRowIndex = 0;
+	NPCDialogueRuntimeState = FAPQuestDialogueRuntimeState();
+	bNPCDialogueIsInitialGroup = bIsInitialDialogue;
+	AdvanceNPCDialogue();
+}
+
+void AAPPlayerController::AdvanceNPCDialogue()
+{
+	if (!IsValid(ActiveNPCDialogueWidget)) return;
+	if (ActiveNPCDialogueRows.IsValidIndex(ActiveNPCDialogueRowIndex))
+	{
+		const FAPNPCDialogueRow* Row = ActiveNPCDialogueRows[ActiveNPCDialogueRowIndex++];
+		if (Row) PresentNPCDialogueRow(*Row);
+		return;
+	}
+	ShowNPCInteractionMenu();
+}
+
+void AAPPlayerController::PresentNPCDialogueRow(const FAPNPCDialogueRow& Row)
+{
+	if (!IsValid(ActiveNPCDialogueWidget)) return;
+	FAPQuestDialogueViewData ViewData;
+	if (!UAPQuestDialogueDataLibrary::ResolveNPCDialogueRow(this, Row, NPCDialogueCharacterTable, NPCDialogueRuntimeState, ViewData))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("NPC dialogue row for group '%s' has no valid NPC character ID."), *Row.DialogueId.ToString());
+		ShowNPCInteractionMenu();
+		return;
+	}
+	ActiveNPCDialogueWidget->PresentDialogue(ViewData);
+	if (bNPCDialogueIsInitialGroup && ActiveNPCDialogueRowIndex >= ActiveNPCDialogueRows.Num())
+	{
+		// Keep the TownDay line visible and put the interaction choices beside it.
+		ShowNPCInteractionMenu();
+	}
+}
+
+// ---------------------------------------------------------------- "부탁" / "중요 부탁"
+
+void AAPPlayerController::StartQuestOffer(const FName QuestId, const bool bChainedFromReport)
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	FAPQuestRow Quest;
+	if (!IsValid(ActiveNPCDialogueWidget) || !Quests || !Quests->GetQuestData(QuestId, Quest))
+	{
+		ShowNPCInteractionMenu();
+		return;
+	}
+
+	ActiveNPCQuestId = QuestId;
+	bActiveQuestIsMain = Quest.QuestType == EAPQuestType::Main;
+	bChainedMainOffer = bChainedFromReport;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+
+	// Main: story script in WBP_StoryDialogue first, then the final lines below.
+	if (bActiveQuestIsMain)
+	{
+		if (Quest.OfferStorySceneId.IsNone())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Main quest '%s' has no OfferStorySceneId. Showing only its final dialogue."), *QuestId.ToString());
+		}
+		else if (PlayQuestStory(Quest.OfferStorySceneId, APQuestStoryFollowUp::OfferLines))
+		{
+			return;
+		}
+	}
+	StartQuestDialogueLines(EAPQuestDialoguePhase::Offer);
+}
+
+void AAPPlayerController::PresentQuestOffer()
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	FAPQuestRow Quest;
+	if (!Quests || !Quests->GetQuestData(ActiveNPCQuestId, Quest))
+	{
+		ShowNPCInteractionMenu();
+		return;
+	}
+
+	FAPNPCDialogueRow PromptRow;
+	PromptRow.NpcCharacterId = NPCDialogueRuntimeState.CurrentNpcCharacterId;
+	PromptRow.DialogueText = FText::Format(NSLOCTEXT("NPCDialogue", "QuestOfferPrompt", "{0}\n\n{1}"), Quest.Title, Quest.Description);
+	FAPQuestDialogueViewData ViewData;
+	if (!UAPQuestDialogueDataLibrary::ResolveNPCDialogueRow(this, PromptRow, NPCDialogueCharacterTable, NPCDialogueRuntimeState, ViewData))
+	{
+		ViewData = MakeNPCFallbackView(PromptRow.DialogueText);
+	}
+	PresentQuestOfferChoices(ViewData);
+}
+
+void AAPPlayerController::PresentQuestOfferChoices(FAPQuestDialogueViewData ViewData)
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	// A chained main offer is shown right after the previous quest's turn-in request, so its
+	// prerequisite may not have replicated yet; HandleNPCQuestAccepted checks again on click.
+	if (!IsValid(ActiveNPCDialogueWidget) || !Quests || (!bChainedMainOffer && !Quests->CanAcceptQuest(ActiveNPCQuestId)))
+	{
+		ShowNPCInteractionMenu();
+		return;
+	}
+	if (ViewData.DialogueText.IsEmptyOrWhitespace())
+	{
+		PresentQuestOffer();
+		return;
+	}
+
+	ViewData.bShowQuestChoices = true;
+	ViewData.bAllowDecline = !bActiveQuestIsMain;
+	ActiveNPCDialogueMode = APNPCDialogueMode::QuestOfferPrompt;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+	ActiveNPCDialogueWidget->PresentDialogue(ViewData);
+}
+
+// ---------------------------------------------------------------- "보고"
+
+void AAPPlayerController::StartQuestReport(const FName QuestId)
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	FAPQuestRow Quest;
+	if (!IsValid(ActiveNPCDialogueWidget) || !IsValid(ActiveDialogueNPC) || !Quests || !Quests->GetQuestData(QuestId, Quest))
+	{
+		ShowNPCInteractionMenu();
+		return;
+	}
+
+	ActiveNPCQuestId = QuestId;
+	bActiveQuestIsMain = Quest.QuestType == EAPQuestType::Main;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+
+	// Sub: DT_QuestDialogue Report rows, then turn in and end the conversation.
+	if (!bActiveQuestIsMain)
+	{
+		StartQuestDialogueLines(EAPQuestDialoguePhase::Report);
+		return;
+	}
+
+	// Main, next main quest from the same NPC: "보고" = next "중요 부탁" (no separate report script).
+	const FName NextQuestId = Quests->FindNextMainQuestFromNpc(QuestId, ActiveDialogueNPC->GetNpcId());
+	if (!NextQuestId.IsNone())
+	{
+		Quests->TurnInQuest(QuestId, ActiveDialogueNPC);
+		StartQuestOffer(NextQuestId, true);
+		return;
+	}
+
+	// Main, next quest elsewhere (or last one): optional report script, then turn in and end.
+	if (!Quest.ReportStorySceneId.IsNone() && PlayQuestStory(Quest.ReportStorySceneId, APQuestStoryFollowUp::FinishReport))
+	{
+		return;
+	}
+	FinishQuestReport();
+}
+
+void AAPPlayerController::FinishQuestReport()
+{
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	if (Quests && IsValid(ActiveDialogueNPC) && !ActiveNPCQuestId.IsNone())
+	{
+		Quests->TurnInQuest(ActiveNPCQuestId, ActiveDialogueNPC);
+	}
+	ClearNPCDialogue(true);
+}
+
+// ---------------------------------------------------------------- DT_QuestDialogue lines
+
+void AAPPlayerController::StartQuestDialogueLines(const EAPQuestDialoguePhase Phase)
+{
+	if (!IsValid(ActiveNPCDialogueWidget)) return;
+
+	ActiveQuestDialogueRows.Reset();
+	ActiveQuestDialogueRowIndex = 0;
+	if (IsValid(QuestDialogueTable) && QuestDialogueTable->GetRowStruct() == FAPQuestDialogueRow::StaticStruct())
+	{
+		TArray<FAPQuestDialogueRow*> Rows;
+		QuestDialogueTable->GetAllRows(TEXT("Start quest dialogue lines"), Rows);
+		for (const FAPQuestDialogueRow* Row : Rows)
+		{
+			if (Row && Row->QuestId == ActiveNPCQuestId && Row->Phase == Phase) ActiveQuestDialogueRows.Add(Row);
+		}
+		ActiveQuestDialogueRows.Sort([](const FAPQuestDialogueRow& A, const FAPQuestDialogueRow& B) { return A.Order < B.Order; });
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Quest dialogue: assign DT_QuestDialogue (FAPQuestDialogueRow) to Quest Dialogue Table on the player controller."));
+	}
+
+	ActiveNPCDialogueMode = Phase == EAPQuestDialoguePhase::Offer ? APNPCDialogueMode::QuestOfferLines : APNPCDialogueMode::QuestReportLines;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+	AdvanceQuestDialogueLines();
+}
+
+void AAPPlayerController::AdvanceQuestDialogueLines()
+{
+	if (!IsValid(ActiveNPCDialogueWidget)) return;
+	const bool bOffer = ActiveNPCDialogueMode == APNPCDialogueMode::QuestOfferLines;
+
+	while (ActiveQuestDialogueRows.IsValidIndex(ActiveQuestDialogueRowIndex))
+	{
+		const FAPQuestDialogueRow* Row = ActiveQuestDialogueRows[ActiveQuestDialogueRowIndex++];
+		if (!Row) continue;
+
+		FAPQuestDialogueViewData ViewData;
+		if (!UAPQuestDialogueDataLibrary::ResolveQuestDialogueRow(this, *Row, NPCDialogueCharacterTable, NPCDialogueRuntimeState, ViewData))
+		{
+			ViewData = MakeNPCFallbackView(UAPGameInstance::FormatPlayerNameTokens(this, Row->DialogueText));
+		}
+
+		if (bOffer && Row->bShowQuestChoices)
+		{
+			// The choice row is the last offer line.
+			PresentQuestOfferChoices(ViewData);
+			return;
+		}
+		if (ViewData.DialogueText.IsEmptyOrWhitespace()) continue; // An empty text would close the widget.
+
+		ViewData.bShowQuestChoices = false;
+		ActiveNPCDialogueWidget->PresentDialogue(ViewData);
+		return;
+	}
+
+	ActiveQuestDialogueRows.Reset();
+	ActiveQuestDialogueRowIndex = 0;
+	if (bOffer) PresentQuestOffer(); // No choice row: Title + Description prompt.
+	else FinishQuestReport();
+}
+
+FAPQuestDialogueViewData AAPPlayerController::MakeNPCFallbackView(const FText& Text) const
+{
+	FAPQuestDialogueViewData ViewData;
+	ViewData.SpeakerName = IsValid(ActiveDialogueNPC) ? ActiveDialogueNPC->GetDisplayName() : FText::GetEmpty();
+	ViewData.DialogueText = Text;
+	return ViewData;
+}
+
+// ---------------------------------------------------------------- Main-quest story scripts (WBP_StoryDialogue)
+
+bool AAPPlayerController::PlayQuestStory(const FName SceneId, const uint8 FollowUp)
+{
+	if (SceneId.IsNone() || !IsValid(ActiveNPCDialogueWidget) || !GetWorld()) return false;
+	if (!IsValid(QuestStoryController))
+	{
+		if (!QuestStoryControllerClass)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Quest story: assign Quest Story Controller Class (a BP of AAPStoryDialogueController with WBP_StoryDialogue) on the player controller."));
+			return false;
+		}
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = this;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		QuestStoryController = GetWorld()->SpawnActor<AAPStoryDialogueController>(QuestStoryControllerClass, FTransform::Identity, SpawnParams);
+		if (!IsValid(QuestStoryController)) return false;
+	}
+
+	QuestStoryController->OnStoryFinished.AddUniqueDynamic(this, &ThisClass::HandleQuestStoryFinished);
+	QuestStoryController->OnStoryCancelled.AddUniqueDynamic(this, &ThisClass::HandleQuestStoryCancelled);
+	ActiveNPCDialogueMode = APNPCDialogueMode::QuestStory;
+	PendingStoryFollowUp = FollowUp;
+	bQuestStoryActive = true;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+	SetNPCDialogueWidgetHidden(true);
+
+	QuestStoryController->StartStoryForPlayer(SceneId, this);
+
+	// The handlers clear bQuestStoryActive when the scene already finished (e.g. it only had an end row).
+	if (bQuestStoryActive && !QuestStoryController->IsStoryPlaying())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Quest story: scene '%s' could not start. Check the player's story table and the controller's widget/character table."), *SceneId.ToString());
+		bQuestStoryActive = false;
+		PendingStoryFollowUp = APQuestStoryFollowUp::None;
+		UnbindQuestStory();
+		SetNPCDialogueWidgetHidden(false);
+		return false;
+	}
+	return true;
+}
+
+void AAPPlayerController::UnbindQuestStory()
+{
+	if (IsValid(QuestStoryController))
+	{
+		QuestStoryController->OnStoryFinished.RemoveDynamic(this, &ThisClass::HandleQuestStoryFinished);
+		QuestStoryController->OnStoryCancelled.RemoveDynamic(this, &ThisClass::HandleQuestStoryCancelled);
+	}
+}
+
+void AAPPlayerController::SetNPCDialogueWidgetHidden(const bool bShouldHide)
+{
+	if (!IsValid(ActiveNPCDialogueWidget))
+	{
+		bNPCDialogueWidgetHidden = false;
+		return;
+	}
+	if (bShouldHide && !bNPCDialogueWidgetHidden)
+	{
+		SavedNPCDialogueVisibility = ActiveNPCDialogueWidget->GetVisibility();
+		ActiveNPCDialogueWidget->SetVisibility(ESlateVisibility::Collapsed);
+		bNPCDialogueWidgetHidden = true;
+	}
+	else if (!bShouldHide && bNPCDialogueWidgetHidden)
+	{
+		ActiveNPCDialogueWidget->SetVisibility(SavedNPCDialogueVisibility);
+		bNPCDialogueWidgetHidden = false;
+	}
+}
+
+void AAPPlayerController::HandleQuestStoryFinished(FName SceneId)
+{
+	if (!bQuestStoryActive) return;
+	bQuestStoryActive = false;
+	UnbindQuestStory();
+	const uint8 FollowUp = PendingStoryFollowUp;
+	PendingStoryFollowUp = APQuestStoryFollowUp::None;
+	if (!IsValid(ActiveNPCDialogueWidget) || !IsValid(ActiveDialogueNPC))
+	{
+		ClearNPCDialogue(true);
+		return;
+	}
+
+	SetNPCDialogueWidgetHidden(false);
+	if (FollowUp == APQuestStoryFollowUp::OfferLines) StartQuestDialogueLines(EAPQuestDialoguePhase::Offer);
+	else if (FollowUp == APQuestStoryFollowUp::FinishReport) FinishQuestReport();
+	else ShowNPCInteractionMenu();
+}
+
+void AAPPlayerController::HandleQuestStoryCancelled(FName SceneId)
+{
+	if (!bQuestStoryActive) return;
+	bQuestStoryActive = false;
+	UnbindQuestStory();
+	PendingStoryFollowUp = APQuestStoryFollowUp::None;
+	if (!IsValid(ActiveNPCDialogueWidget) || !IsValid(ActiveDialogueNPC))
+	{
+		ClearNPCDialogue(true);
+		return;
+	}
+
+	// Closed mid-script: back to the NPC menu (nothing accepted; a chained turn-in already happened,
+	// so the next main quest is listed as "중요 부탁").
+	SetNPCDialogueWidgetHidden(false);
+	ShowNPCInteractionMenu();
+}
+
+// ---------------------------------------------------------------- Shared
+
+void AAPPlayerController::RefreshNPCInteractionMenu()
+{
+	if (IsValid(ActiveDialogueNPC) && IsValid(ActiveNPCDialogueWidget)) ShowNPCInteractionMenu();
+}
+
+void AAPPlayerController::ClearNPCDialogue(const bool bCloseWidget)
+{
+	if (bQuestStoryActive)
+	{
+		bQuestStoryActive = false;
+		UnbindQuestStory();
+		if (IsValid(QuestStoryController)) QuestStoryController->CancelStory();
+	}
+	PendingStoryFollowUp = APQuestStoryFollowUp::None;
+
+	UAPQuestDialogueWidget* Widget = ActiveNPCDialogueWidget;
+	APNPCBase* NPC = ActiveDialogueNPC;
+	if (IsValid(Widget))
+	{
+		if (bNPCDialogueWidgetHidden) Widget->SetVisibility(SavedNPCDialogueVisibility);
+		Widget->OnDialogueOptionSelected.RemoveDynamic(this, &ThisClass::HandleNPCDialogueChoice);
+		Widget->OnAdvanceRequested.RemoveDynamic(this, &ThisClass::HandleNPCDialogueAdvance);
+		Widget->OnCloseRequested.RemoveDynamic(this, &ThisClass::HandleNPCDialogueClosed);
+		Widget->OnQuestAccepted.RemoveDynamic(this, &ThisClass::HandleNPCQuestAccepted);
+		Widget->OnQuestDeclined.RemoveDynamic(this, &ThisClass::HandleNPCQuestDeclined);
+	}
+	bNPCDialogueWidgetHidden = false;
+	if (AAPPlayerState* APState = GetPlayerState<AAPPlayerState>())
+	{
+		if (UAPQuestComponent* Quests = APState->GetQuests())
+		{
+			Quests->OnQuestLogChanged.RemoveDynamic(this, &ThisClass::HandleNPCQuestLogChanged);
+		}
+	}
+
+	ActiveNPCDialogueWidget = nullptr;
+	ActiveDialogueNPC = nullptr;
+	ResetNPCQuestFlow();
+	NPCDialogueRuntimeState = FAPQuestDialogueRuntimeState();
+	bWaitingForNPCQuestUpdate = false;
+
+	if (IsValid(NPC)) NPC->EndInteraction(GetPawn());
+	if (bCloseWidget && IsValid(Widget))
+	{
+		if (UGameInstance* GameInstance = GetGameInstance())
+		{
+			if (UAPUIManagerSubsystem* UIManager = GameInstance->GetSubsystem<UAPUIManagerSubsystem>()) UIManager->CloseWidget(Widget);
+		}
+	}
+}
+
+void AAPPlayerController::HandleNPCDialogueChoice(FAPNPCDialogueChoice Choice)
+{
+	if (!IsValid(ActiveDialogueNPC) || !IsValid(ActiveNPCDialogueWidget)) return;
+	UE_LOG(LogTemp, Log, TEXT("NPC interaction choice received: '%s' (type %d, target '%s')."), *Choice.ChoiceText.ToString(), static_cast<int32>(Choice.ChoiceType), *Choice.TargetId.ToString());
+	if (Choice.ChoiceType == EAPNPCDialogueChoiceType::EndConversation) return; // The widget closes itself and calls HandleNPCDialogueClosed.
+
+	if (Choice.ChoiceType == EAPNPCDialogueChoiceType::GeneralDialogue)
+	{
+		StartNPCDialogueGroup(Choice.TargetId);
+		return;
+	}
+	if (Choice.ChoiceType == EAPNPCDialogueChoiceType::OpenShop)
+	{
+		AAPShopNPC* Shop = Cast<AAPShopNPC>(ActiveDialogueNPC);
+		if (!IsValid(Shop)) return;
+		ClearNPCDialogue(true);
+		OpenShop(Shop);
+		return;
+	}
+	if (Choice.ChoiceType == EAPNPCDialogueChoiceType::OpenDungeon)
+	{
+		AAPDungeonNPC* DungeonNpc = Cast<AAPDungeonNPC>(ActiveDialogueNPC);
+		if (!IsValid(DungeonNpc)) return;
+		ClearNPCDialogue(true);
+		if (!DungeonNpc->RegionId.IsNone()) OpenDungeonRegion(DungeonNpc->RegionId, DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
+		else OpenDungeonEntry(DungeonNpc->DungeonId, DungeonNpc, DungeonNpc->EntryWidgetClass);
+		return;
+	}
+
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	if (!Quests) return;
+	if (Choice.ChoiceType == EAPNPCDialogueChoiceType::QuestOffer)
+	{
+		if (!Quests->GetAvailableQuestsFromNpc(ActiveDialogueNPC->GetNpcId()).Contains(Choice.TargetId)) return;
+		StartQuestOffer(Choice.TargetId, false);
+	}
+	else if (Choice.ChoiceType == EAPNPCDialogueChoiceType::QuestReport)
+	{
+		if (!Quests->GetTurnInQuestsForNpc(ActiveDialogueNPC->GetNpcId()).Contains(Choice.TargetId)) return;
+		StartQuestReport(Choice.TargetId);
+	}
+}
+
+void AAPPlayerController::HandleNPCDialogueAdvance()
+{
+	if (ActiveNPCDialogueMode == APNPCDialogueMode::GeneralScript)
+	{
+		AdvanceNPCDialogue();
+	}
+	else if (ActiveNPCDialogueMode == APNPCDialogueMode::QuestOfferLines ||
+		ActiveNPCDialogueMode == APNPCDialogueMode::QuestReportLines)
+	{
+		AdvanceQuestDialogueLines();
+	}
+}
+
+void AAPPlayerController::HandleNPCDialogueClosed()
+{
+	ClearNPCDialogue(false);
+}
+
+void AAPPlayerController::HandleNPCQuestAccepted()
+{
+	if (ActiveNPCDialogueMode != APNPCDialogueMode::QuestOfferPrompt) return;
+	AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+	UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+	if (!Quests || !IsValid(ActiveDialogueNPC) || (!bChainedMainOffer && !Quests->CanAcceptQuest(ActiveNPCQuestId)))
+	{
+		ShowNPCInteractionMenu();
+		return;
+	}
+	bWaitingForNPCQuestUpdate = true;
+	ActiveNPCDialogueMode = APNPCDialogueMode::WaitingForQuest;
+	ActiveNPCDialogueWidget->ClearDialogueChoices();
+	FAPQuestDialogueViewData ViewData = MakeNPCFallbackView(NSLOCTEXT("NPCDialogue", "QuestOfferProcessing", "퀘스트 수락을 처리하고 있습니다."));
+	ActiveNPCDialogueWidget->PresentDialogue(ViewData);
+	Quests->AcceptQuest(ActiveNPCQuestId, ActiveDialogueNPC);
+}
+
+void AAPPlayerController::HandleNPCQuestDeclined()
+{
+	if (ActiveNPCDialogueMode != APNPCDialogueMode::QuestOfferPrompt || bActiveQuestIsMain) return; // Main quests: Accept only.
+	ShowNPCInteractionMenu();
+}
+
+void AAPPlayerController::HandleNPCQuestLogChanged()
+{
+	if (bWaitingForNPCQuestUpdate)
+	{
+		bWaitingForNPCQuestUpdate = false;
+		AAPPlayerState* APState = GetPlayerState<AAPPlayerState>();
+		UAPQuestComponent* Quests = APState ? APState->GetQuests() : nullptr;
+		if (Quests && Quests->IsQuestActive(ActiveNPCQuestId))
+		{
+			// Accepting an offer ends the NPC conversation once the server has replicated
+			// the newly active quest back to the owning client.
+			ClearNPCDialogue(true);
+		}
+		else
+		{
+			// The server rejected the request (for example, because the quest became
+			// unavailable while the offer was open). Return to the menu so the player
+			// is not left on the processing prompt.
+			ShowNPCInteractionMenu();
+		}
+	}
+	else if (ActiveNPCDialogueMode == APNPCDialogueMode::Menu)
+	{
+		RefreshNPCInteractionMenu();
+	}
 }
 
 void AAPPlayerController::InteractNearest()
@@ -494,7 +1196,11 @@ void AAPPlayerController::ConfirmPortalTravel()
 
 void AAPPlayerController::ClosePortalPopup()
 {
-	if (IsValid(ActivePortalPopup)) ActivePortalPopup->RemoveFromParent();
+	if (IsValid(ActivePortalPopup))
+	{
+		if (UAPUserWidget* APWidget = Cast<UAPUserWidget>(ActivePortalPopup)) APWidget->CloseWindow();
+		else ActivePortalPopup->RemoveFromParent();
+	}
 	ActivePortalPopup = nullptr;
 	ActivePortal = nullptr;
 }
@@ -1182,7 +1888,7 @@ void AAPPlayerController::OpenShop(AAPShopNPC* Shop)
 	if (!IsLocalController() || !Shop) return;
 	const TSubclassOf<UAPShopWidget> WidgetClass = Shop->ShopWidgetClass ? Shop->ShopWidgetClass : DefaultShopWidgetClass;
 	if (!WidgetClass) return;
-	if (IsValid(ShopWidget)) ShopWidget->RemoveFromParent();
+	if (IsValid(ShopWidget)) ShopWidget->CloseWindow();
 	ShopWidget = CreateWidget<UAPShopWidget>(this, WidgetClass);
 	if (IsValid(ShopWidget))
 	{
@@ -1201,7 +1907,7 @@ void AAPPlayerController::OpenDungeonEntry(FName DungeonId, AActor* Source, TSub
 		if (APNPCBase* Npc = Cast<APNPCBase>(Source)) Npc->EndInteraction(GetPawn());
 		return;
 	}
-	if (IsValid(DungeonEntryWidget)) DungeonEntryWidget->RemoveFromParent();
+	if (IsValid(DungeonEntryWidget)) DungeonEntryWidget->CloseWindow();
 	DungeonEntryWidget = CreateWidget<UAPDungeonEntryWidget>(this, WidgetClass);
 	if (IsValid(DungeonEntryWidget))
 	{
@@ -1231,7 +1937,7 @@ void AAPPlayerController::ClientDungeonReadyCheck_Implementation(int32 CheckId, 
 		ServerRespondDungeonReadyCheck(CheckId, true);
 		return;
 	}
-	if (IsValid(DungeonReadyCheckWidget)) DungeonReadyCheckWidget->RemoveFromParent();
+	if (IsValid(DungeonReadyCheckWidget)) DungeonReadyCheckWidget->CloseWindow();
 	DungeonReadyCheckWidget = CreateWidget<UAPDungeonReadyCheckWidget>(this, DungeonReadyCheckWidgetClass);
 	if (IsValid(DungeonReadyCheckWidget))
 	{
@@ -1242,7 +1948,7 @@ void AAPPlayerController::ClientDungeonReadyCheck_Implementation(int32 CheckId, 
 
 void AAPPlayerController::ClientDungeonReadyCheckEnded_Implementation(int32 CheckId)
 {
-	if (IsValid(DungeonReadyCheckWidget) && DungeonReadyCheckWidget->GetCheckId() == CheckId) DungeonReadyCheckWidget->RemoveFromParent();
+	if (IsValid(DungeonReadyCheckWidget) && DungeonReadyCheckWidget->GetCheckId() == CheckId) DungeonReadyCheckWidget->CloseWindow();
 }
 
 void AAPPlayerController::ClientShowInstanceResult_Implementation(const FAPDungeonResult& Result)
@@ -1373,7 +2079,7 @@ void AAPPlayerController::ClientOnPlayerDied_Implementation(float RespawnDelay)
 
 void AAPPlayerController::ClientOnPlayerRespawned_Implementation()
 {
-	if (IsValid(RespawnWidget)) RespawnWidget->RemoveFromParent();
+	if (IsValid(RespawnWidget)) RespawnWidget->CloseWindow();
 }
 
 void AAPPlayerController::HandleInviteReceived(EAPInviteType InviteType, const FString& InviterName, const FString& Context)
@@ -1401,7 +2107,7 @@ void AAPPlayerController::HandleTradeUpdated(const FAPTradeView& View)
 	}
 	else if (IsValid(TradeWidget))
 	{
-		TradeWidget->RemoveFromParent();
+		TradeWidget->CloseWindow();
 	}
 }
 
@@ -1426,7 +2132,7 @@ void AAPPlayerController::OpenPlayerContextMenu(const FString& TargetName, EAPPl
 {
 	if (!IsLocalController() || !PlayerContextMenuWidgetClass || TargetName.IsEmpty()) return;
 	if (const AAPPlayerState* Self = GetPlayerState<AAPPlayerState>(); Self && UAPMMOLibrary::NamesMatch(Self->GetCharacterName(), TargetName)) return;
-	if (IsValid(PlayerContextMenu)) PlayerContextMenu->RemoveFromParent();
+	if (IsValid(PlayerContextMenu)) PlayerContextMenu->CloseWindow();
 	PlayerContextMenu = CreateWidget<UAPPlayerContextMenuWidget>(this, PlayerContextMenuWidgetClass);
 	if (!IsValid(PlayerContextMenu)) return;
 	PlayerContextMenu->AddToViewport(PopupZOrder + 5);
@@ -1457,7 +2163,7 @@ void AAPPlayerController::OpenPlayerProfile(AAPPlayerState* Target)
 		UAPChatComponent::SendSystemMessage(this, TEXT("[UI] 프로필 창(Profile View Widget Class)이 지정되지 않았습니다."));
 		return;
 	}
-	if (IsValid(ProfileViewWidget)) ProfileViewWidget->RemoveFromParent();
+	if (IsValid(ProfileViewWidget)) ProfileViewWidget->CloseWindow();
 	ProfileViewWidget = CreateWidget<UAPCharacterWidget>(this, WidgetClass);
 	if (!IsValid(ProfileViewWidget)) return;
 	ProfileViewWidget->AddToViewport(CharacterWindowZOrder + 1);
@@ -1473,7 +2179,7 @@ void AAPPlayerController::OpenFriendRequestSendPopup(const FString& TargetName)
 		if (SocialComponent) SocialComponent->SendFriendRequest(TargetName, FString());
 		return;
 	}
-	if (IsValid(FriendRequestPopup)) FriendRequestPopup->RemoveFromParent();
+	if (IsValid(FriendRequestPopup)) FriendRequestPopup->CloseWindow();
 	UAPFriendRequestSendPopupWidget* Popup = CreateWidget<UAPFriendRequestSendPopupWidget>(this, FriendRequestSendPopupClass);
 	FriendRequestPopup = Popup;
 	if (!Popup) return;
@@ -1484,7 +2190,7 @@ void AAPPlayerController::OpenFriendRequestSendPopup(const FString& TargetName)
 void AAPPlayerController::OpenFriendRequestReceivePopup(const FString& FromName, const FString& Comment)
 {
 	if (!IsLocalController() || !FriendRequestReceivePopupClass) return;
-	if (IsValid(FriendRequestPopup)) FriendRequestPopup->RemoveFromParent();
+	if (IsValid(FriendRequestPopup)) FriendRequestPopup->CloseWindow();
 	UAPFriendRequestReceivePopupWidget* Popup = CreateWidget<UAPFriendRequestReceivePopupWidget>(this, FriendRequestReceivePopupClass);
 	FriendRequestPopup = Popup;
 	if (!Popup) return;
@@ -1605,7 +2311,7 @@ void AAPPlayerController::OpenTownMap(AAPTownBus* Bus)
 		UAPChatComponent::SendSystemMessage(this, TEXT("[버스] 마을 지도(Town Map Widget Class)가 지정되지 않았습니다."));
 		return;
 	}
-	if (IsValid(TownMapWidget)) TownMapWidget->RemoveFromParent();
+	if (IsValid(TownMapWidget)) TownMapWidget->CloseWindow();
 	TownMapWidget = CreateWidget<UAPTownMapWidget>(this, WidgetClass);
 	if (!IsValid(TownMapWidget)) return;
 	TownMapWidget->AddToViewport(MMOWindowZOrder);
@@ -1663,7 +2369,7 @@ void AAPPlayerController::OpenDungeonRegion(FName RegionId, FName InitialDungeon
 		if (APNPCBase* Npc = Cast<APNPCBase>(Source)) Npc->EndInteraction(GetPawn());
 		return;
 	}
-	if (IsValid(DungeonEntryWidget)) DungeonEntryWidget->RemoveFromParent();
+	if (IsValid(DungeonEntryWidget)) DungeonEntryWidget->CloseWindow();
 	DungeonEntryWidget = CreateWidget<UAPDungeonEntryWidget>(this, WidgetClass);
 	if (IsValid(DungeonEntryWidget))
 	{

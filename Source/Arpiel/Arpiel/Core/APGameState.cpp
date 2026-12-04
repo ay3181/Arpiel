@@ -89,6 +89,8 @@ void AAPGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AAPGameState, DefeatedEnemyCount);
 	DOREPLIFETIME(AAPGameState, DungeonResult);
+	// Only the server has the GameMode; clients need this flag too (HUD, weapon, regen checks).
+	DOREPLIFETIME(AAPGameState, bIsInDungeon);
 }
 
 EAPDungeonGrade AAPGameState::CalculateGrade(const FAPDungeonResult& Result)

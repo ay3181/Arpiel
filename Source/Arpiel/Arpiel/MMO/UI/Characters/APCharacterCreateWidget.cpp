@@ -1,6 +1,7 @@
 #include "Arpiel/MMO/UI/Characters/APCharacterCreateWidget.h"
 
 #include "Arpiel/Core/APGameInstance.h"
+#include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/MMO/UI/Characters/APCharacterCardWidget.h"
 #include "Arpiel/MMO/UI/Characters/APCharacterSelectWidget.h"
 #include "Arpiel/MMO/UI/Characters/APCharacterPhotoButton.h"
@@ -49,7 +50,18 @@ void UAPCharacterCreateWidget::CreateFromInput()
 	const bool bCreated = Create(FamilyNameInput ? FamilyNameInput->GetText().ToString() : FString(),
 		GivenNameInput ? GivenNameInput->GetText().ToString() : FString(), Error);
 	if (ErrorText) ErrorText->SetText(Error);
-	if (bCreated) GoBack();
+	if (!bCreated) return;
+	const UAPMMOSettings* Settings = GetDefault<UAPMMOSettings>();
+	const FName TutorialMap = Settings && !Settings->TutorialMap.IsNull()
+		? FName(*Settings->TutorialMap.ToSoftObjectPath().GetLongPackageName())
+		: NAME_None;
+	if (TutorialMap.IsNone())
+	{
+		if (ErrorText) ErrorText->SetText(NSLOCTEXT("CharacterCreate", "TutorialMapMissing", "튜토리얼 맵이 설정되지 않았습니다."));
+		return;
+	}
+	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>())
+		GameInstance->ReturnToOfflineMap(TutorialMap);
 }
 
 void UAPCharacterCreateWidget::HandleNameChanged(const FText& Text)
@@ -137,7 +149,7 @@ bool UAPCharacterCreateWidget::ChooseClass(FDataTableRowHandle Row)
 	ChosenRow = Row;
 	RefreshPhotoGrid();
 	RefreshClassDetails();
-	UAPUILibrary::ApplyCharacterPreview(this, Row, PreviewActorTag);
+	UAPUILibrary::ApplyCharacterTitlePreview(this, Row, PreviewActorTag, true);
 	OnClassChosen(Row, *Data);
 	return true;
 }

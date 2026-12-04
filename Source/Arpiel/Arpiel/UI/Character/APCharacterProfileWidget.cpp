@@ -9,24 +9,30 @@ void UAPCharacterProfileWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>()) GameInstance->OnPlayerProfileChanged.AddUObject(this, &ThisClass::HandleProfileChanged);
+	BindPlayerStateProfile(GetOwningPlayerState<AAPPlayerState>());
 	RefreshProfile();
 }
 
 void UAPCharacterProfileWidget::NativeDestruct()
 {
 	if (UAPGameInstance* GameInstance = GetGameInstance<UAPGameInstance>()) GameInstance->OnPlayerProfileChanged.RemoveAll(this);
+	BindPlayerStateProfile(nullptr);
 	Super::NativeDestruct();
 }
 
 void UAPCharacterProfileWidget::SetViewedPlayer(AAPPlayerState* InPlayer)
 {
 	ViewedPlayer = InPlayer;
+	BindPlayerStateProfile(InPlayer ? InPlayer : GetOwningPlayerState<AAPPlayerState>());
 	RefreshProfile();
 }
 
 void UAPCharacterProfileWidget::RefreshProfile()
 {
-	if (const AAPPlayerState* Viewed = ViewedPlayer.Get())
+	AAPPlayerState* ProfilePlayer = ViewedPlayer.Get();
+	if (!ProfilePlayer) ProfilePlayer = GetOwningPlayerState<AAPPlayerState>();
+	BindPlayerStateProfile(ProfilePlayer);
+	if (const AAPPlayerState* Viewed = ProfilePlayer)
 	{
 		FPlayerCharacterDataRow ViewedData;
 		const bool bHasData = Viewed->GetCharacterData(ViewedData);
@@ -37,7 +43,10 @@ void UAPCharacterProfileWidget::RefreshProfile()
 		if (CharacterClassText)
 		{
 			const UEnum* ClassEnum = StaticEnum<EAPCharacterClass>();
-			CharacterClassText->SetText(Viewed->GetCharacterClass() != EAPCharacterClass::None && ClassEnum ? ClassEnum->GetDisplayNameTextByValue(static_cast<int64>(Viewed->GetCharacterClass())) : NSLOCTEXT("Character", "NoClass", "없음"));
+			const FText ClassName = Viewed->GetCharacterClass() != EAPCharacterClass::None && ClassEnum
+				? ClassEnum->GetDisplayNameTextByValue(static_cast<int64>(Viewed->GetCharacterClass()))
+				: NSLOCTEXT("Character", "NoClass", "없음");
+			CharacterClassText->SetText(!ViewedData.ClassSpecialtyDisplayName.IsEmpty() ? ViewedData.ClassSpecialtyDisplayName : ClassName);
 		}
 		return;
 	}
@@ -58,11 +67,25 @@ void UAPCharacterProfileWidget::RefreshProfile()
 		const AAPPlayerState* PlayerState = GetOwningPlayerState<AAPPlayerState>();
 		const UEnum* ClassEnum = StaticEnum<EAPCharacterClass>();
 		const bool bHasClass = PlayerState && PlayerState->GetCharacterClass() != EAPCharacterClass::None;
-		CharacterClassText->SetText(bHasClass && ClassEnum ? ClassEnum->GetDisplayNameTextByValue(static_cast<int64>(PlayerState->GetCharacterClass())) : NSLOCTEXT("Character", "NoClass", "없음"));
+		FPlayerCharacterDataRow CharacterData;
+		const bool bHasSpecialty = GameInstance && GameInstance->GetSelectedPlayerCharacterData(CharacterData)
+			&& !CharacterData.ClassSpecialtyDisplayName.IsEmpty();
+		const FText ClassName = bHasClass && ClassEnum
+			? ClassEnum->GetDisplayNameTextByValue(static_cast<int64>(PlayerState->GetCharacterClass()))
+			: NSLOCTEXT("Character", "NoClass", "없음");
+		CharacterClassText->SetText(bHasSpecialty ? CharacterData.ClassSpecialtyDisplayName : ClassName);
 	}
 }
 
 void UAPCharacterProfileWidget::HandleProfileChanged()
 {
 	RefreshProfile();
+}
+
+void UAPCharacterProfileWidget::BindPlayerStateProfile(AAPPlayerState* PlayerState)
+{
+	if (BoundPlayerState.Get() == PlayerState) return;
+	if (AAPPlayerState* Previous = BoundPlayerState.Get()) Previous->OnProfileChanged.RemoveAll(this);
+	BoundPlayerState = PlayerState;
+	if (PlayerState) PlayerState->OnProfileChanged.AddUObject(this, &ThisClass::HandleProfileChanged);
 }

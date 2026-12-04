@@ -9,6 +9,7 @@ class UUniformGridPanel;
 class UButton;
 class UAPCharacterCardWidget;
 class UAPCharacterCreateWidget;
+class UAPCharacterDeleteConfirmWidget;
 class UTextBlock;
 
 /** Blueprint layout for the six-slot selection screen. */
@@ -48,6 +49,8 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> RepresentativeButton;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UTextBlock> ErrorText;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character|Select") TSubclassOf<UAPCharacterCreateWidget> CreateWidgetClass;
+	/** Assign a WBP derived from UAPCharacterDeleteConfirmWidget in this selection WBP. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character|Select") TSubclassOf<UAPCharacterDeleteConfirmWidget> DeleteConfirmWidgetClass;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character|Select") FName PreviewActorTag = TEXT("CharacterPreview");
 	/** Designable slot card (photo + name). Empty = the built-in photo buttons. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Character|Select") TSubclassOf<UAPCharacterCardWidget> CardWidgetClass;
@@ -60,8 +63,11 @@ private:
 	UFUNCTION() void HandleRepresentativeClicked();
 	TWeakObjectPtr<UUserWidget> ReturnWidget;
 	UPROPERTY(Transient) TObjectPtr<UAPCharacterCreateWidget> CreationWidget;
+	UPROPERTY(Transient) TObjectPtr<UAPCharacterDeleteConfirmWidget> DeleteConfirmWidget;
 	UFUNCTION() void HandleRosterChanged();
 	UFUNCTION() void HandlePhotoClicked(int32 Index);
+	UFUNCTION() void HandleDeleteClicked(int32 Index);
+	UFUNCTION() void HandleDeleteConfirmed(int32 Index);
 	UFUNCTION() void HandleStartGameClicked();
 	void RefreshPhotoGrid();
 	void RefreshCardSelection();

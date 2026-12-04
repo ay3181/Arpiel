@@ -26,15 +26,26 @@ bool UAPUserWidget::CompletePop()
 	}
 
 	UAPUIManagerSubsystem* UIManagerSubsystem = GameInstance->GetSubsystem<UAPUIManagerSubsystem>();
-	return IsValid(UIManagerSubsystem) && UIManagerSubsystem->CompletePopWidget(this);
+	if (IsValid(UIManagerSubsystem)) return UIManagerSubsystem->CompletePopWidget(this);
+	SetPopRequested(false);
+	OnPopped();
+	RemoveFromParent();
+	return true;
 }
 
 void UAPUserWidget::CloseWindow()
 {
 	UGameInstance* GameInstance = GetGameInstance();
 	UAPUIManagerSubsystem* UIManager = GameInstance ? GameInstance->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
-	if (UIManager && UIManager->CloseWidget(this)) return;
-	RemoveFromParent();
+	if (IsPopRequested()) return;
+	SetPopRequested(true);
+	OnPopRequested();
+	if (!UIManager)
+	{
+		SetPopRequested(false);
+		OnPopped();
+		RemoveFromParent();
+	}
 }
 
 void UAPUserWidget::NativeConstruct()

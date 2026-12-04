@@ -33,6 +33,27 @@ bool UAPQuestDialogueDataLibrary::ResolveQuestDialogueRow(UObject* WorldContextO
 	return BuildViewData(InOutState.CurrentNpcCharacterId, InOutState.CurrentNpcExpressionId, UAPGameInstance::FormatPlayerNameTokens(WorldContextObject, DialogueRow.DialogueText), DialogueRow.bShowQuestChoices, CharacterTable, OutViewData);
 }
 
+bool UAPQuestDialogueDataLibrary::ResolveNPCDialogueRow(UObject* WorldContextObject, const FAPNPCDialogueRow& DialogueRow, const UDataTable* CharacterTable, FAPQuestDialogueRuntimeState& InOutState, FAPQuestDialogueViewData& OutViewData)
+{
+	if (!DialogueRow.NpcCharacterId.IsNone())
+	{
+		InOutState.CurrentNpcCharacterId = DialogueRow.NpcCharacterId;
+		InOutState.CurrentNpcExpressionId = NAME_None;
+	}
+	if (!DialogueRow.NpcExpressionId.IsNone())
+	{
+		InOutState.CurrentNpcExpressionId = DialogueRow.NpcExpressionId;
+	}
+
+	const FText FormattedText = UAPGameInstance::FormatPlayerNameTokens(WorldContextObject, DialogueRow.DialogueText);
+	if (!BuildViewData(InOutState.CurrentNpcCharacterId, InOutState.CurrentNpcExpressionId, FormattedText, false, CharacterTable, OutViewData))
+	{
+		return false;
+	}
+	OutViewData.RegionName = DialogueRow.RegionName;
+	return true;
+}
+
 bool UAPQuestDialogueDataLibrary::ResolveStoryDialogueRow(UObject* WorldContextObject, const FAPStoryDialogueRow& DialogueRow, const UDataTable* CharacterTable, FAPQuestDialogueRuntimeState& InOutState, FAPQuestDialogueViewData& OutViewData)
 {
 	if (!DialogueRow.NpcCharacterId.IsNone())
@@ -89,6 +110,7 @@ bool UAPQuestDialogueDataLibrary::BuildViewData(const FName NpcCharacterId, FNam
 	OutViewData.NPCFaceTexture = LoadFaceTexture(*NPCRow, NpcExpressionId);
 	OutViewData.NPCFaceOffset = FVector2D(NPCRow->FaceOffsetX, NPCRow->FaceOffsetY);
 	OutViewData.NPCFaceScale = NPCRow->FaceScale;
+	OutViewData.bMirrorNPC = NPCRow->DefaultSide == FName(TEXT("Right"));
 	OutViewData.bShowQuestChoices = bShowQuestChoices;
 	return true;
 }

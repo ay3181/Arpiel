@@ -4,6 +4,7 @@
 #include "Arpiel/Core/APMMOSettings.h"
 #include "Arpiel/MMO/Persistence/APPersistenceLibrary.h"
 #include "Arpiel/MMO/UI/Characters/APCharacterCardWidget.h"
+#include "Arpiel/MMO/UI/Characters/APCharacterDeleteConfirmWidget.h"
 #include "Arpiel/MMO/UI/Characters/APCharacterPhotoButton.h"
 #include "Arpiel/UI/Common/APUILibrary.h"
 #include "Components/UniformGridPanel.h"
@@ -27,8 +28,12 @@ void UAPCharacterSelectWidget::NativeConstruct()
 		Roster->OnRosterChanged.AddUniqueDynamic(this, &UAPCharacterSelectWidget::HandleRosterChanged);
 		const TArray<FAPCharacterSlot> Slots = Roster->GetSlots();
 		UpdateStartGameVisibility(Slots);
-		const int32 FirstOccupied = Roster->GetRepresentativeSlot();
-		if (FirstOccupied != INDEX_NONE) ClickSlot(FirstOccupied);
+		int32 InitialSlot = Roster->GetRepresentativeSlot();
+		if (!Slots.IsValidIndex(InitialSlot) || !Slots[InitialSlot].bOccupied)
+		{
+			InitialSlot = Slots.IndexOfByPredicate([](const FAPCharacterSlot& Entry) { return Entry.bOccupied; });
+		}
+		if (InitialSlot != INDEX_NONE) ClickSlot(InitialSlot);
 		else ClickSlot(0);
 	}
 	else UpdateStartGameVisibility({});
@@ -64,27 +69,14 @@ void UAPCharacterSelectWidget::ClickSlot(int32 Index)
 		RefreshCardSelection();
 		if (StartGame) StartGame->SetIsEnabled(false);
 		if (RepresentativeButton) RepresentativeButton->SetIsEnabled(false);
-		const UAPGameInstance* Instance = GetGameInstance<UAPGameInstance>();
-		if (UDataTable* Table = Instance ? Instance->GetCharacterTable() : nullptr)
-		{
-			for (FName RowName : Table->GetRowNames())
-			{
-				const auto* Data = Table->FindRow<FPlayerCharacterDataRow>(RowName, TEXT("EmptyPreview"));
-				if (Data && Data->CharacterClass == EAPCharacterClass::Mage)
-				{
-					FDataTableRowHandle Row; Row.DataTable = Table; Row.RowName = RowName;
-					UAPUILibrary::ApplyCharacterPreview(this, Row, PreviewActorTag);
-					break;
-				}
-			}
-		}
+		UAPUILibrary::ClearCharacterPreview(this, PreviewActorTag);
 		OnEmptySlotSelected(Index);
 		return;
 	}
 	if (Roster->SelectCharacter(Index))
 	{
 		SelectedSlot = Index;
-		UAPUILibrary::ApplyCharacterPreview(this, CharacterInfo.CharacterRow, PreviewActorTag);
+		UAPUILibrary::ApplyCharacterTitlePreview(this, CharacterInfo.CharacterRow, PreviewActorTag, false);
 		OnCharacterSelected(Index, CharacterInfo);
 	}
 	RefreshCardSelection();
@@ -135,8 +127,13 @@ bool UAPCharacterSelectWidget::EnterGame(FName TownMap)
 	if (!Roster->SelectCharacter(SelectedSlot)) return false;
 	FAPPlayerSaveData SaveData;
 	FName Destination = TownMap;
-	if (UAPPersistenceLibrary::LoadPlayerData(GameInstance->GetActiveCharacterAccountId(), SaveData)
-		&& !SaveData.LastMapName.IsEmpty() && FPackageName::DoesPackageExist(SaveData.LastMapName))
+	const bool bHasSaveData = UAPPersistenceLibrary::LoadPlayerData(GameInstance->GetActiveCharacterAccountId(), SaveData);
+	const UAPMMOSettings* Settings = GetDefault<UAPMMOSettings>();
+	if (!bHasSaveData || !SaveData.bTutorialCompleted)
+	{
+		Destination = Settings->TutorialMap.IsNull() ? NAME_None : FName(*Settings->TutorialMap.ToSoftObjectPath().GetLongPackageName());
+	}
+	else if (!SaveData.LastMapName.IsEmpty() && FPackageName::DoesPackageExist(SaveData.LastMapName))
 	{
 		Destination = FName(*SaveData.LastMapName);
 	}
@@ -181,6 +178,11 @@ void UAPCharacterSelectWidget::HandleRosterChanged()
 	{
 		ClickSlot(SelectedSlot);
 	}
+	else if (SelectedSlot != INDEX_NONE)
+	{
+		const int32 FirstOccupied = Slots.IndexOfByPredicate([](const FAPCharacterSlot& Entry) { return Entry.bOccupied; });
+		ClickSlot(FirstOccupied != INDEX_NONE ? FirstOccupied : 0);
+	}
 }
 
 void UAPCharacterSelectWidget::UpdateStartGameVisibility(const TArray<FAPCharacterSlot>& Slots)
@@ -193,6 +195,42 @@ void UAPCharacterSelectWidget::UpdateStartGameVisibility(const TArray<FAPCharact
 void UAPCharacterSelectWidget::HandlePhotoClicked(int32 Index)
 {
 	ClickSlot(Index);
+}
+
+void UAPCharacterSelectWidget::HandleDeleteClicked(int32 Index)
+{
+	UAPCharacterRoster* Roster = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPCharacterRoster>() : nullptr;
+	FAPCharacterSlot CharacterInfo;
+	if (!Roster || !Roster->GetSlot(Index, CharacterInfo) || !CharacterInfo.bOccupied) return;
+	if (!DeleteConfirmWidgetClass)
+	{
+		if (ErrorText) ErrorText->SetText(NSLOCTEXT("CharacterSelect", "DeleteConfirmMissing", "캐릭터 삭제 확인창을 설정해 주세요."));
+		return;
+	}
+	if (DeleteConfirmWidget)
+	{
+		DeleteConfirmWidget->RemoveFromParent();
+		DeleteConfirmWidget = nullptr;
+	}
+	DeleteConfirmWidget = CreateWidget<UAPCharacterDeleteConfirmWidget>(GetOwningPlayer(), DeleteConfirmWidgetClass);
+	if (DeleteConfirmWidget)
+	{
+		DeleteConfirmWidget->OnDeleteConfirmed.AddUniqueDynamic(this, &ThisClass::HandleDeleteConfirmed);
+		DeleteConfirmWidget->OpenForCharacter(Index, CharacterInfo.FamilyName + TEXT(" ") + CharacterInfo.GivenName);
+	}
+	else if (ErrorText)
+		ErrorText->SetText(NSLOCTEXT("CharacterSelect", "DeleteConfirmCreateFailed", "캐릭터 삭제 확인창을 열지 못했습니다."));
+}
+
+void UAPCharacterSelectWidget::HandleDeleteConfirmed(int32 Index)
+{
+	UAPCharacterRoster* Roster = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPCharacterRoster>() : nullptr;
+	if (!Roster || !Roster->DeleteCharacter(Index))
+	{
+		if (ErrorText) ErrorText->SetText(NSLOCTEXT("CharacterSelect", "DeleteFailed", "캐릭터를 퇴학 처리하지 못했습니다."));
+		return;
+	}
+	if (ErrorText) ErrorText->SetText(FText::GetEmpty());
 }
 
 void UAPCharacterSelectWidget::RefreshPhotoGrid()
@@ -216,7 +254,9 @@ void UAPCharacterSelectWidget::RefreshPhotoGrid()
 				bOccupied ? UAPUILibrary::GetClassDisplayName(Entry->CharacterRow) : FText::GetEmpty(), !bOccupied);
 			Card->SetSelected(Index == SelectedSlot);
 			Card->SetRepresentative(bOccupied && Index == Representative);
+			Card->SetDeleteButtonVisible(bOccupied);
 			Card->OnCardClicked.AddUniqueDynamic(this, &UAPCharacterSelectWidget::HandlePhotoClicked);
+			Card->OnDeleteClicked.AddUniqueDynamic(this, &UAPCharacterSelectWidget::HandleDeleteClicked);
 			if (UUniformGridSlot* GridCell = PhotoGrid->AddChildToUniformGrid(Card, Index / Columns, Index % Columns))
 			{
 				GridCell->SetHorizontalAlignment(HAlign_Center);

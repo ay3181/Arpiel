@@ -39,6 +39,8 @@ public:
 	virtual void InitGameState() override;
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual APawn* SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform) override;
+	/** Uses the selected character row's CharacterBlueprint (e.g. BP_Chiyo). Falls back to DefaultPawnClass when the row has none. */
+	virtual UClass* GetDefaultPawnClassForController_Implementation(AController* InController) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual FString InitNewPlayer(APlayerController* NewPlayerController, const FUniqueNetIdRepl& UniqueId, const FString& Options, const FString& Portal = TEXT("")) override;

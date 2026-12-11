@@ -38,6 +38,9 @@ class UAPFriendRequestSendPopupWidget;
 class UAPFriendRequestReceivePopupWidget;
 class UAPWhisperWindowWidget;
 class UAPNotificationPopupWidget;
+class UAPPhoneWidget;
+class USoundMix;
+class USoundClass;
 class UAPQuestDialogueWidget;
 class AAPStoryDialogueController;
 class UDataTable;
@@ -132,6 +135,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MMO") UAPChatComponent* GetChat() const { return ChatComponent; }
 	UFUNCTION(BlueprintPure, Category = "MMO") UAPSocialComponent* GetSocial() const { return SocialComponent; }
 	UFUNCTION(BlueprintPure, Category = "MMO") UAPTradeComponent* GetTrade() const { return TradeComponent; }
+	UFUNCTION(BlueprintPure, Category = "Input") UInputMappingContext* GetPlayerMappingContext() const { return PlayerMappingContext; }
 
 	// ---------------------------------------------------------------- MMO windows (WBPs assigned in BP_PlayerController)
 	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void TogglePartyWindow();
@@ -144,6 +148,10 @@ public:
 	/** Dungeon / training entry window for an NPC or portal (WidgetClass empty = DungeonEntryWidgetClass). */
 	UFUNCTION(BlueprintCallable, Category = "UI|Dungeon") void OpenDungeonEntry(FName DungeonId, AActor* Source, TSubclassOf<UAPDungeonEntryWidget> WidgetClass);
 	UFUNCTION(Exec, BlueprintCallable, Category = "UI|MMO") void TogglePartyFinder();
+	UFUNCTION(Exec, BlueprintCallable, Category = "UI|Phone") void TogglePhone();
+	/** Opens the phone and selects the Settings app. Bind this to the settings IA. */
+	UFUNCTION(BlueprintCallable, Category = "UI|Phone") void OpenPhoneSettings();
+	UFUNCTION(BlueprintCallable, Category = "Settings|Sound") void ApplySoundSettings();
 	UFUNCTION(BlueprintPure, Category = "MMO") UAPPartyFinderComponent* GetPartyFinder() const { return PartyFinderComponent; }
 	UFUNCTION(BlueprintPure, Category = "UI|MMO") UAPChatWidget* GetChatWidget() const { return ChatWidget; }
 
@@ -160,7 +168,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenFriendRequestReceivePopup(const FString& FromName, const FString& Comment);
 	/** Whisper window when assigned, otherwise "/w 이름 " in the chat box. */
 	UFUNCTION(BlueprintCallable, Category = "UI|Social") void OpenWhisper(const FString& TargetName);
-	UFUNCTION(Exec, BlueprintCallable, Category = "UI|Social") void ToggleUserList();
 	/** Party list filtered to a dungeon (dungeon window "파티 찾기"). */
 	UFUNCTION(BlueprintCallable, Category = "UI|MMO") void OpenPartyFinderForDungeon(FName DungeonId);
 	/** Generic popup queue (title / message / two buttons / optional auto-decline seconds). */
@@ -338,6 +345,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> GuildWindowAction;
 	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> FriendsWindowAction;
 	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> QuestLogAction;
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Phone") TObjectPtr<UInputAction> SettingsAction;
 
 	/** Persistent chat box (child of UAPChatWidget), created with the game screen. */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPChatWidget> ChatWidgetClass;
@@ -346,6 +354,14 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> PartyWidgetClass;
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> GuildWidgetClass;
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> FriendsWidgetClass;
+	/** Phone shell hosting social and party widgets. Assign a WBP derived from UAPPhoneWidget. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Phone") TSubclassOf<UAPPhoneWidget> PhoneWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "UI|Phone") TSubclassOf<UAPUserWidget> SettingsWidgetClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Settings|Sound") TObjectPtr<USoundMix> SettingsSoundMix;
+	UPROPERTY(EditDefaultsOnly, Category = "Settings|Sound") TObjectPtr<USoundClass> MasterSoundClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Settings|Sound") TObjectPtr<USoundClass> MusicSoundClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Settings|Sound") TObjectPtr<USoundClass> EffectsSoundClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Settings|Sound") TObjectPtr<USoundClass> VoiceSoundClass;
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") TSubclassOf<UAPUserWidget> QuestLogWidgetClass;
 	UPROPERTY(EditDefaultsOnly, Category = "UI|MMO") int32 MMOWindowZOrder = 23;
 	/** Shown while dead (child of UAPRespawnWidget). */
@@ -426,9 +442,6 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPFriendRequestReceivePopupWidget> FriendRequestReceivePopupClass;
 	/** Optional 1:1 whisper window (child of UAPWhisperWindowWidget). */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPWhisperWindowWidget> WhisperWindowWidgetClass;
-	/** User list window (child of UAPUserListWidget). */
-	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPUserWidget> UserListWidgetClass;
-	UPROPERTY(EditDefaultsOnly, Category = "Input|MMO") TObjectPtr<UInputAction> UserListAction;
 	/** Party / guild application popups and other "알림" popups (child of UAPNotificationPopupWidget). */
 	UPROPERTY(EditDefaultsOnly, Category = "UI|Social") TSubclassOf<UAPNotificationPopupWidget> NotificationPopupWidgetClass;
 	/** Default town map for buses without their own (child of UAPTownMapWidget). */
@@ -448,12 +461,14 @@ private:
 	UFUNCTION() void HandleFriendRequestReceived(const FString& FromName, const FString& Message);
 	void ShowNextNotificationPopup();
 	void HandleNotificationPopupClosed();
-	void ToggleUserListInput(const FInputActionValue& Value);
 	/** Right click: another player under the cursor opens the player menu. */
 	bool TryOpenPlayerMenuUnderCursor();
 	UFUNCTION(Server, Reliable) void ServerUseTownBus(AAPTownBus* Bus);
 	UFUNCTION() void HandleTradeUpdated(const FAPTradeView& View);
 	void ToggleMMOWindow(TSubclassOf<UAPUserWidget> WidgetClass);
+	void TogglePhoneApp(FName AppId, TSubclassOf<UAPUserWidget> ContentClass);
+	void ConfigurePhoneApps(UAPPhoneWidget* Phone) const;
+	void OpenPhoneSettingsInput(const FInputActionValue& Value);
 	void FocusChatInput(const FInputActionValue& Value);
 	void TogglePartyWindowInput(const FInputActionValue& Value);
 	void ToggleGuildWindowInput(const FInputActionValue& Value);

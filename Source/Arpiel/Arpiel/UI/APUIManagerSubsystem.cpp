@@ -1,5 +1,9 @@
 #include "Arpiel/UI/APUIManagerSubsystem.h"
 
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Components/Widget.h"
+#include "Arpiel/UI/Story/APStoryDialogueWidget.h"
+#include "Arpiel/UI/Story/APQuestDialogueWidget.h"
 #include "GameFramework/PlayerController.h"
 
 void UAPUIManagerSubsystem::Deinitialize()
@@ -39,8 +43,45 @@ UAPUserWidget* UAPUIManagerSubsystem::PushWidget(TSubclassOf<UAPUserWidget> Widg
 
 	Widget->AddToViewport(ZOrder);
 	WidgetStack.Add(Widget);
+	const bool bIsDialogueWidget = Widget->IsA(UAPStoryDialogueWidget::StaticClass()) || Widget->IsA(UAPQuestDialogueWidget::StaticClass());
+	if (bIsDialogueWidget)
+	{
+		BeginDialogueOverlay(Widget);
+	}
+	else if (!ActiveDialogueWidgets.IsEmpty())
+	{
+		DialogueHiddenWidgets.Add(Widget, Widget->GetVisibility());
+		Widget->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	Widget->OnPushed();
 	return Widget;
+}
+
+void UAPUIManagerSubsystem::BeginDialogueOverlay(UUserWidget* DialogueWidget)
+{
+	if (!IsValid(DialogueWidget) || ActiveDialogueWidgets.Contains(DialogueWidget)) return;
+	const bool bWasAlreadyActive = !ActiveDialogueWidgets.IsEmpty();
+	ActiveDialogueWidgets.Add(DialogueWidget);
+	if (bWasAlreadyActive) return;
+
+	TArray<UUserWidget*> ViewportWidgets;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, ViewportWidgets, UUserWidget::StaticClass(), false);
+	for (UUserWidget* Widget : ViewportWidgets)
+	{
+		if (!IsValid(Widget) || Widget == DialogueWidget || !Widget->IsInViewport()) continue;
+		DialogueHiddenWidgets.Add(Widget, Widget->GetVisibility());
+		Widget->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UAPUIManagerSubsystem::EndDialogueOverlay(UUserWidget* DialogueWidget)
+{
+	if (!IsValid(DialogueWidget) || ActiveDialogueWidgets.Remove(DialogueWidget) == 0 || !ActiveDialogueWidgets.IsEmpty()) return;
+	for (const TPair<TWeakObjectPtr<UUserWidget>, ESlateVisibility>& Entry : DialogueHiddenWidgets)
+	{
+		if (UUserWidget* Widget = Entry.Key.Get(); IsValid(Widget) && Widget->IsInViewport()) Widget->SetVisibility(Entry.Value);
+	}
+	DialogueHiddenWidgets.Reset();
 }
 
 UAPUserWidget* UAPUIManagerSubsystem::ToggleWidget(TSubclassOf<UAPUserWidget> WidgetClass, const int32 ZOrder)
@@ -176,6 +217,7 @@ bool UAPUIManagerSubsystem::RemoveWidgetFromStack(UAPUserWidget* Widget, const b
 	}
 
 	WidgetStack.RemoveAt(WidgetIndex);
+	EndDialogueOverlay(Widget);
 	Widget->SetPopRequested(false);
 	Widget->OnPopped();
 	Widget->RemoveFromParent();

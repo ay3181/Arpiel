@@ -7,6 +7,7 @@
 #include "Arpiel/Item/APItemDataAsset.h"
 #include "Arpiel/MMO/Dungeon/APInstanceSubsystem.h"
 #include "Arpiel/MMO/Economy/APLootDrop.h"
+#include "Arpiel/MMO/Progression/APQuestComponent.h"
 #include "Arpiel/MMO/Core/APMMOLibrary.h"
 #include "Arpiel/MMO/UI/Dungeon/APDungeonWidgets.h"
 #include "Engine/Engine.h"
@@ -400,7 +401,11 @@ void AAPInstanceDirector::FinishInstance(bool bCleared, const FString& Message)
 		Result.DungeonName = GetDungeonName();
 		Result.DifficultyName = GetDifficultyName();
 		Result.Grade = AAPGameState::CalculateGrade(Result);
-		if (bCleared) GrantClearRewards(Player, Result);
+		if (bCleared)
+		{
+			GrantClearRewards(Player, Result);
+			if (UAPQuestComponent* Quests = Player->GetQuests()) Quests->NotifyDungeonCleared(DungeonId, DifficultyIndex);
+		}
 		if (AAPPlayerController* Controller = Cast<AAPPlayerController>(UAPMMOLibrary::GetController(Player))) Controller->ClientShowInstanceResult(Result);
 	}
 	OnInstanceFinished(bCleared);

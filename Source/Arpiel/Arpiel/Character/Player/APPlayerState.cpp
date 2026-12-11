@@ -519,7 +519,19 @@ void AAPPlayerState::BroadcastProfileChanged()
 	OnProfileChanged.Broadcast();
 	OnProfileUpdated();
 }
-void AAPPlayerState::ServerSetCharacterClass_Implementation(EAPCharacterClass NewClass) { SetCharacterClass(NewClass); }
+void AAPPlayerState::ServerSetCharacterClass_Implementation(EAPCharacterClass NewClass)
+{
+	// Character class is chosen when the server validates the character row. Do not let an
+	// owning client switch classes through this RPC to gain access to another class's skills
+	// or equipment. The replicated profile row is the authority for this value.
+	FPlayerCharacterDataRow CharacterData;
+	if (!HasAuthority() || !GetCharacterData(CharacterData) || CharacterData.CharacterClass == EAPCharacterClass::None
+		|| NewClass != CharacterData.CharacterClass)
+	{
+		return;
+	}
+	SetCharacterClass(NewClass);
+}
 void AAPPlayerState::MulticastLevelUp_Implementation(int32 NewLevel) { OnLevelUp(NewLevel); }
 
 void AAPPlayerState::ClientSkillCommitted_Implementation(FName SkillId, float CooldownSeconds, float ManaSpent)

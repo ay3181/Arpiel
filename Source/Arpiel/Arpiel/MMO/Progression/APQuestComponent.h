@@ -57,6 +57,8 @@ public:
 
 	// ---- Server hooks ----
 	void NotifyEnemyKilled(const AEnemyBase* Enemy);
+	/** ClearDungeon objectives: called by the instance director for each participant when a dungeon is cleared. */
+	void NotifyDungeonCleared(FName DungeonId, int32 DifficultyIndex);
 	void ExportProgress(TArray<FAPQuestProgress>& OutActive, TArray<FName>& OutCompleted) const;
 	void ImportProgress(const TArray<FAPQuestProgress>& InActive, const TArray<FName>& InCompleted);
 

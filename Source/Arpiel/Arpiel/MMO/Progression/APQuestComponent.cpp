@@ -269,6 +269,28 @@ void UAPQuestComponent::NotifyEnemyKilled(const AEnemyBase* Enemy)
 	if (bChanged) MarkChanged();
 }
 
+void UAPQuestComponent::NotifyDungeonCleared(const FName DungeonId, const int32 DifficultyIndex)
+{
+	if (!HasOwnerAuthority() || DungeonId.IsNone()) return;
+	bool bChanged = false;
+	for (FAPQuestProgress& Progress : ActiveQuests)
+	{
+		const FAPQuestRow* Quest = FindQuest(Progress.QuestId);
+		if (!Quest) continue;
+		for (int32 Index = 0; Index < Quest->Objectives.Num() && Index < Progress.ObjectiveProgress.Num(); ++Index)
+		{
+			const FAPQuestObjective& Objective = Quest->Objectives[Index];
+			if (Objective.Type != EAPQuestObjectiveType::ClearDungeon || Progress.ObjectiveProgress[Index] >= Objective.Count) continue;
+			if (!Objective.TargetId.IsNone() && Objective.TargetId != DungeonId) continue;
+			if (DifficultyIndex < Objective.MinDifficulty) continue;
+			++Progress.ObjectiveProgress[Index];
+			bChanged = true;
+		}
+		bChanged |= RefreshQuest(Progress);
+	}
+	if (bChanged) MarkChanged();
+}
+
 void UAPQuestComponent::HandleInventoryChanged()
 {
 	bool bChanged = false;

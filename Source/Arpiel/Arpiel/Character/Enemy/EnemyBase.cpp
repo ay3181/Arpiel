@@ -36,6 +36,7 @@ AEnemyBase::AEnemyBase()
 	HitCapsule->SetCollisionObjectType(ECC_GameTraceChannel2);
 	HitCapsule->SetCollisionResponseToAllChannels(ECR_Ignore);
 	HitCapsule->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
+	HitCapsule->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block); // Cursor-over area (ActorBegin/EndCursorOver) uses the whole hitbox, not just the mesh
 	HitCapsule->SetGenerateOverlapEvents(true);
 	GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
 

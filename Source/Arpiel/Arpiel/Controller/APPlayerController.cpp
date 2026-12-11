@@ -15,6 +15,11 @@
 #include "Arpiel/Core/APGameState.h"
 #include "Arpiel/UI/APUserWidget.h"
 #include "Arpiel/UI/APUIManagerSubsystem.h"
+#include "Arpiel/UI/Phone/APPhoneWidget.h"
+#include "Arpiel/UI/Settings/APClientSettingsSubsystem.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundClass.h"
+#include "Sound/SoundMix.h"
 #include "Arpiel/UI/Inventory/APInventoryWidget.h"
 #include "Arpiel/UI/Skill/APSkillBookWidget.h"
 #include "Arpiel/UI/GameScreen/APDungeonResultWidget.h"
@@ -93,6 +98,7 @@ namespace APQuestStoryFollowUp
 AAPPlayerController::AAPPlayerController()
 {
 	bShowMouseCursor = true;
+	bEnableMouseOverEvents = true; // Fires ActorBeginCursorOver / ActorEndCursorOver (enemy focus mark)
 	DefaultMouseCursor = EMouseCursor::Default;
 	ChatComponent = CreateDefaultSubobject<UAPChatComponent>(TEXT("Chat"));
 	SocialComponent = CreateDefaultSubobject<UAPSocialComponent>(TEXT("Social"));
@@ -145,11 +151,19 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	GuildWindowAction = Source.GuildWindowAction;
 	FriendsWindowAction = Source.FriendsWindowAction;
 	QuestLogAction = Source.QuestLogAction;
+	SettingsAction = Source.SettingsAction;
 	ChatWidgetClass = Source.ChatWidgetClass;
 	ChatZOrder = Source.ChatZOrder;
 	PartyWidgetClass = Source.PartyWidgetClass;
 	GuildWidgetClass = Source.GuildWidgetClass;
 	FriendsWidgetClass = Source.FriendsWidgetClass;
+	PhoneWidgetClass = Source.PhoneWidgetClass;
+	SettingsWidgetClass = Source.SettingsWidgetClass;
+	SettingsSoundMix = Source.SettingsSoundMix;
+	MasterSoundClass = Source.MasterSoundClass;
+	MusicSoundClass = Source.MusicSoundClass;
+	EffectsSoundClass = Source.EffectsSoundClass;
+	VoiceSoundClass = Source.VoiceSoundClass;
 	QuestLogWidgetClass = Source.QuestLogWidgetClass;
 	MMOWindowZOrder = Source.MMOWindowZOrder;
 	RespawnWidgetClass = Source.RespawnWidgetClass;
@@ -170,8 +184,6 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 	FriendRequestSendPopupClass = Source.FriendRequestSendPopupClass;
 	FriendRequestReceivePopupClass = Source.FriendRequestReceivePopupClass;
 	WhisperWindowWidgetClass = Source.WhisperWindowWidgetClass;
-	UserListWidgetClass = Source.UserListWidgetClass;
-	UserListAction = Source.UserListAction;
 	NotificationPopupWidgetClass = Source.NotificationPopupWidgetClass;
 	TownMapWidgetClass = Source.TownMapWidgetClass;
 }
@@ -179,6 +191,7 @@ void AAPPlayerController::CopyConfiguredDefaultsFrom(const AAPPlayerController& 
 void AAPPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	if (IsLocalController()) ApplySoundSettings();
 
 	if (IsLocalController())
 	{
@@ -197,6 +210,10 @@ void AAPPlayerController::BeginPlay()
 	{
 		if (PlayerMappingContext)
 		{
+			if (UAPClientSettingsSubsystem* Preferences = GetGameInstance()->GetSubsystem<UAPClientSettingsSubsystem>())
+			{
+				Preferences->ApplyKeyOverrides(PlayerMappingContext);
+			}
 			InputSubsystem->AddMappingContext(PlayerMappingContext, 0);
 		}
 	}
@@ -383,15 +400,20 @@ void AAPPlayerController::SetupInputComponent()
 	if (GuildWindowAction) EnhancedInputComponent->BindAction(GuildWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleGuildWindowInput);
 	if (FriendsWindowAction) EnhancedInputComponent->BindAction(FriendsWindowAction, ETriggerEvent::Started, this, &ThisClass::ToggleFriendsWindowInput);
 	if (QuestLogAction) EnhancedInputComponent->BindAction(QuestLogAction, ETriggerEvent::Started, this, &ThisClass::ToggleQuestLogInput);
+	if (SettingsAction) EnhancedInputComponent->BindAction(SettingsAction, ETriggerEvent::Started, this, &ThisClass::OpenPhoneSettingsInput);
 	if (PartyFinderAction) EnhancedInputComponent->BindAction(PartyFinderAction, ETriggerEvent::Started, this, &ThisClass::TogglePartyFinderInput);
-	if (UserListAction) EnhancedInputComponent->BindAction(UserListAction, ETriggerEvent::Started, this, &ThisClass::ToggleUserListInput);
 }
 
 void AAPPlayerController::HandleCameraZoom(const FInputActionValue& Value)
 {
 	if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
 	{
-		PlayerCharacter->ZoomCamera(Value.Get<float>());
+		float ZoomInput = Value.Get<float>();
+		if (const UAPClientSettingsSubsystem* Preferences = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPClientSettingsSubsystem>() : nullptr)
+		{
+			ZoomInput *= Preferences->GetCameraZoomSensitivity() * (Preferences->IsCameraZoomInverted() ? -1.0f : 1.0f);
+		}
+		PlayerCharacter->ZoomCamera(ZoomInput);
 	}
 }
 
@@ -1300,6 +1322,13 @@ void AAPPlayerController::UseUltimateSkill(const FInputActionValue&)
 
 void AAPPlayerController::BeginSkillAiming(FName SkillId)
 {
+	const AAPGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	const AAPPlayerState* CurrentPlayerState = GetPlayerState<AAPPlayerState>();
+	if ((!GameState || !GameState->IsInDungeon()) && (!CurrentPlayerState || !CurrentPlayerState->IsInDungeonInstance()))
+	{
+		CancelSkillAiming();
+		return;
+	}
 	if (SkillId.IsNone())
 	{
 		return;
@@ -1452,6 +1481,13 @@ void AAPPlayerController::BasicAttack(const FInputActionValue& Value)
 	}
 
 	if (Cast<APNPCBase>(Target)) { Interact(Target); return; }
+
+	const AAPGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	const AAPPlayerState* CurrentPlayerState = GetPlayerState<AAPPlayerState>();
+	if ((!GameState || !GameState->IsInDungeon()) && (!CurrentPlayerState || !CurrentPlayerState->IsInDungeonInstance()))
+	{
+		return;
+	}
 
 	APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(PlayerPawn);
 	if (!PlayerPawn || !PlayerCharacter || !PlayerCharacter->CanAttack())
@@ -1616,6 +1652,8 @@ void AAPPlayerController::DebugSkill(FName SkillId)
 void AAPPlayerController::ServerCastSkill_Implementation(FName SkillId, FVector_NetQuantize Center, AActor* TargetActor)
 {
 	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	const AAPGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	if ((!GameState || !GameState->IsInDungeon()) && (!APPlayerState || !APPlayerState->IsInDungeonInstance())) return;
 	const APawn* PlayerPawn = GetPawn();
 	FAPSkillDataRow Skill;
 	if (!APPlayerState || !PlayerPawn || !APPlayerState->GetSkillData(SkillId, Skill)) return;
@@ -1637,6 +1675,8 @@ void AAPPlayerController::ServerCastSkill_Implementation(FName SkillId, FVector_
 void AAPPlayerController::CastSkillAuthoritative(FName SkillId, FVector Center, AActor* TargetActor)
 {
 	AAPPlayerState* APPlayerState = GetPlayerState<AAPPlayerState>();
+	const AAPGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AAPGameState>() : nullptr;
+	if ((!GameState || !GameState->IsInDungeon()) && (!APPlayerState || !APPlayerState->IsInDungeonInstance())) return;
 	APawn* PlayerPawn = GetPawn();
 	UWorld* World = GetWorld();
 	FAPSkillDataRow Skill;
@@ -1864,14 +1904,79 @@ void AAPPlayerController::ToggleMMOWindow(TSubclassOf<UAPUserWidget> WidgetClass
 	if (UIManager && WidgetClass) UIManager->ToggleWidget(WidgetClass, MMOWindowZOrder);
 }
 
-void AAPPlayerController::TogglePartyWindow() { ToggleMMOWindow(PartyWidgetClass); }
-void AAPPlayerController::ToggleGuildWindow() { ToggleMMOWindow(GuildWidgetClass); }
-void AAPPlayerController::ToggleFriendsWindow() { ToggleMMOWindow(FriendsWidgetClass); }
-void AAPPlayerController::ToggleQuestLog() { ToggleMMOWindow(QuestLogWidgetClass); }
-void AAPPlayerController::TogglePartyFinder() { ToggleMMOWindow(PartyFinderWidgetClass); }
+void AAPPlayerController::TogglePhoneApp(const FName AppId, TSubclassOf<UAPUserWidget> ContentClass)
+{
+	if (!PhoneWidgetClass)
+	{
+		ToggleMMOWindow(ContentClass);
+		return;
+	}
+	UAPUIManagerSubsystem* UIManager = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (!UIManager) return;
+	const TSubclassOf<UAPUserWidget> PhoneClass(PhoneWidgetClass.Get());
+	UAPPhoneWidget* Phone = Cast<UAPPhoneWidget>(UIManager->FindOpenWidget(PhoneClass));
+	if (!Phone)
+	{
+		Phone = Cast<UAPPhoneWidget>(UIManager->OpenWidget(PhoneClass, MMOWindowZOrder));
+	}
+	if (!Phone) return;
+	ConfigurePhoneApps(Phone);
+	Phone->SetAppContentClass(AppId, ContentClass);
+	Phone->ShowApp(AppId);
+}
+
+void AAPPlayerController::ConfigurePhoneApps(UAPPhoneWidget* Phone) const
+{
+	if (!Phone) return;
+	Phone->SetAppContentClass(TEXT("Party"), PartyWidgetClass);
+	Phone->SetAppContentClass(TEXT("Guild"), GuildWidgetClass);
+	Phone->SetAppContentClass(TEXT("Friends"), FriendsWidgetClass);
+	Phone->SetAppContentClass(TEXT("PartyFinder"), PartyFinderWidgetClass);
+	Phone->SetAppContentClass(TEXT("QuestLog"), QuestLogWidgetClass);
+	Phone->SetAppContentClass(TEXT("Settings"), SettingsWidgetClass);
+}
+
+void AAPPlayerController::OpenPhoneSettings()
+{
+	TogglePhoneApp(TEXT("Settings"), SettingsWidgetClass);
+}
+
+void AAPPlayerController::ApplySoundSettings()
+{
+	if (!IsLocalController() || !SettingsSoundMix || !GetWorld()) return;
+	const UAPClientSettingsSubsystem* Preferences = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPClientSettingsSubsystem>() : nullptr;
+	if (!Preferences) return;
+	UGameplayStatics::PushSoundMixModifier(GetWorld(), SettingsSoundMix);
+	if (MasterSoundClass) UGameplayStatics::SetSoundMixClassOverride(GetWorld(), SettingsSoundMix, MasterSoundClass, Preferences->GetMasterVolume(), 1.0f, 0.0f, true);
+	if (MusicSoundClass) UGameplayStatics::SetSoundMixClassOverride(GetWorld(), SettingsSoundMix, MusicSoundClass, Preferences->GetMusicVolume(), 1.0f, 0.0f, true);
+	if (EffectsSoundClass) UGameplayStatics::SetSoundMixClassOverride(GetWorld(), SettingsSoundMix, EffectsSoundClass, Preferences->GetEffectsVolume(), 1.0f, 0.0f, true);
+	if (VoiceSoundClass) UGameplayStatics::SetSoundMixClassOverride(GetWorld(), SettingsSoundMix, VoiceSoundClass, Preferences->GetVoiceVolume(), 1.0f, 0.0f, true);
+}
+
+void AAPPlayerController::OpenPhoneSettingsInput(const FInputActionValue&)
+{
+	OpenPhoneSettings();
+}
+
+void AAPPlayerController::TogglePhone()
+{
+	if (!PhoneWidgetClass) return;
+	UAPUIManagerSubsystem* UIManager = GetGameInstance() ? GetGameInstance()->GetSubsystem<UAPUIManagerSubsystem>() : nullptr;
+	if (UIManager)
+	{
+		if (UAPPhoneWidget* Phone = Cast<UAPPhoneWidget>(UIManager->ToggleWidget(TSubclassOf<UAPUserWidget>(PhoneWidgetClass.Get()), MMOWindowZOrder)))
+		{
+			ConfigurePhoneApps(Phone);
+		}
+	}
+}
+
+void AAPPlayerController::TogglePartyWindow() { TogglePhoneApp(TEXT("Party"), PartyWidgetClass); }
+void AAPPlayerController::ToggleGuildWindow() { TogglePhoneApp(TEXT("Guild"), GuildWidgetClass); }
+void AAPPlayerController::ToggleFriendsWindow() { TogglePhoneApp(TEXT("Friends"), FriendsWidgetClass); }
+void AAPPlayerController::ToggleQuestLog() { TogglePhoneApp(TEXT("QuestLog"), QuestLogWidgetClass); }
+void AAPPlayerController::TogglePartyFinder() { TogglePhoneApp(TEXT("PartyFinder"), PartyFinderWidgetClass); }
 void AAPPlayerController::TogglePartyFinderInput(const FInputActionValue&) { TogglePartyFinder(); }
-void AAPPlayerController::ToggleUserList() { ToggleMMOWindow(UserListWidgetClass); }
-void AAPPlayerController::ToggleUserListInput(const FInputActionValue&) { ToggleUserList(); }
 void AAPPlayerController::FocusChatInput(const FInputActionValue&) { FocusChat(); }
 void AAPPlayerController::TogglePartyWindowInput(const FInputActionValue&) { TogglePartyWindow(); }
 void AAPPlayerController::ToggleGuildWindowInput(const FInputActionValue&) { ToggleGuildWindow(); }

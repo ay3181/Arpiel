@@ -49,6 +49,10 @@ public:
 	void SaveWindowOffset(const UClass* WidgetClass, const FVector2D& Offset);
 	bool GetSavedWindowOffset(const UClass* WidgetClass, FVector2D& OutOffset) const;
 
+	/** Temporarily hides open non-HUD widgets while a dialogue widget is displayed. */
+	void BeginDialogueOverlay(UUserWidget* DialogueWidget);
+	void EndDialogueOverlay(UUserWidget* DialogueWidget);
+
 private:
 	class APlayerController* GetOwningPlayerController() const;
 	bool RemoveWidgetFromStack(UAPUserWidget* Widget, bool bForceRemove);
@@ -58,4 +62,6 @@ private:
 	TArray<TObjectPtr<UAPUserWidget>> WidgetStack;
 
 	TMap<FName, FVector2D> SavedWindowOffsets;
+	TMap<TWeakObjectPtr<UUserWidget>, ESlateVisibility> DialogueHiddenWidgets;
+	TSet<TWeakObjectPtr<UUserWidget>> ActiveDialogueWidgets;
 };

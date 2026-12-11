@@ -26,7 +26,6 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> PartyFinderButton;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> GuildButton;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> FriendsButton;
-	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> UserListButton;
 
 	UFUNCTION(BlueprintPure, Category = "UI") AAPPlayerController* GetAPController() const;
 
@@ -39,5 +38,4 @@ private:
 	UFUNCTION() void HandlePartyFinder();
 	UFUNCTION() void HandleGuild();
 	UFUNCTION() void HandleFriends();
-	UFUNCTION() void HandleUserList();
 };

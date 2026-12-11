@@ -19,7 +19,6 @@ void UAPMenuShortcutWidget::NativeConstruct()
 	if (PartyFinderButton) PartyFinderButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandlePartyFinder);
 	if (GuildButton) GuildButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleGuild);
 	if (FriendsButton) FriendsButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleFriends);
-	if (UserListButton) UserListButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleUserList);
 }
 
 void UAPMenuShortcutWidget::HandleInventory() { if (AAPPlayerController* PC = GetAPController()) PC->ToggleInventory(); }
@@ -30,4 +29,3 @@ void UAPMenuShortcutWidget::HandleParty() { if (AAPPlayerController* PC = GetAPC
 void UAPMenuShortcutWidget::HandlePartyFinder() { if (AAPPlayerController* PC = GetAPController()) PC->TogglePartyFinder(); }
 void UAPMenuShortcutWidget::HandleGuild() { if (AAPPlayerController* PC = GetAPController()) PC->ToggleGuildWindow(); }
 void UAPMenuShortcutWidget::HandleFriends() { if (AAPPlayerController* PC = GetAPController()) PC->ToggleFriendsWindow(); }
-void UAPMenuShortcutWidget::HandleUserList() { if (AAPPlayerController* PC = GetAPController()) PC->ToggleUserList(); }

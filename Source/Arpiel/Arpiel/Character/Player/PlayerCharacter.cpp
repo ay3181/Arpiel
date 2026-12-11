@@ -437,7 +437,7 @@ void APlayerCharacter::PlayBasicAttackPresentation(AActor* Target)
 
 void APlayerCharacter::RequestBasicAttack(AActor* Target, const FVector& AimLocation, bool bKeepHorizontal)
 {
-	if (!CanAttack())
+	if (!CanAttack() || !IsInDungeon())
 	{
 		return;
 	}
@@ -458,7 +458,7 @@ void APlayerCharacter::RequestBasicAttack(AActor* Target, const FVector& AimLoca
 void APlayerCharacter::ServerBasicAttack_Implementation(AActor* Target, FVector_NetQuantize AimLocation, bool bKeepHorizontal)
 {
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (!CanAttack() || Now - LastServerBasicAttackTime < ServerBasicAttackInterval * ServerAttackRateTolerance)
+	if (!CanAttack() || !IsInDungeon() || Now - LastServerBasicAttackTime < ServerBasicAttackInterval * ServerAttackRateTolerance)
 	{
 		return; // too fast (speed hack / packet burst) or not allowed right now
 	}

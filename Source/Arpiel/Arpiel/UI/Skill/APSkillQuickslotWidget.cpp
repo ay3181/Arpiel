@@ -35,5 +35,5 @@ void UAPSkillQuickslotWidget::RefreshSlots()
 	static const TCHAR* Labels[] = {TEXT("A"), TEXT("S"), TEXT("D"), TEXT("F"), TEXT("Q"), TEXT("W"), TEXT("E"), TEXT("R")};
 	for (int32 Index = 0; Index < Widgets.Num(); ++Index) if (Widgets[Index]) { Widgets[Index]->KeyLabel = FText::FromString(Labels[Index]); Widgets[Index]->SetSkillQuickslots(Quickslots.Get(), Index); }
 	UAPSkillQuickslotSlotWidget* UltimateWidget = UltimateSlot ? UltimateSlot.Get() : SlotG.Get();
-	if (UltimateWidget) { UltimateWidget->KeyLabel = FText::FromString(TEXT("G")); UltimateWidget->SetSkillQuickslots(Quickslots.Get(), INDEX_NONE, true); }
+	if (UltimateWidget) { UltimateWidget->KeyLabel = FText::FromString(TEXT("T")); UltimateWidget->SetSkillQuickslots(Quickslots.Get(), INDEX_NONE, true); }
 }

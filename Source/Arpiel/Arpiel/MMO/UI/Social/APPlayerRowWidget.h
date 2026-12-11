@@ -78,5 +78,5 @@ private:
 	UFUNCTION() void HandleRowClicked() { OnRowClicked(RowData); }
 
 	FAPPlayerRowData RowData;
-	EAPPlayerMenuContext Context = EAPPlayerMenuContext::UserList;
+	EAPPlayerMenuContext Context = EAPPlayerMenuContext::World;
 };

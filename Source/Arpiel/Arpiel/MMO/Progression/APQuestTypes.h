@@ -11,10 +11,12 @@ enum class EAPQuestObjectiveType : uint8
 {
 	/** Defeat enemies whose EnemyId (or an actor tag) equals TargetId. TargetId None = any enemy. */
 	Kill    UMETA(DisplayName = "Kill"),
-	/** Hold Count of the item row/asset named TargetId (checked against the inventory, items are taken on turn-in). */
+	/** Hold Count of the item set in ItemRow (checked against the inventory, items are taken on turn-in). */
 	Collect UMETA(DisplayName = "Collect"),
 	/** Talk to the NPC whose NpcId equals TargetId. */
-	Talk    UMETA(DisplayName = "Talk")
+	Talk    UMETA(DisplayName = "Talk"),
+	/** Clear the dungeon whose ID (DT_Dungeons row name) equals TargetId Count times, on MinDifficulty or higher. TargetId None = any dungeon. */
+	ClearDungeon UMETA(DisplayName = "Clear Dungeon")
 };
 
 /** Main-story quests show as "중요 부탁" and use story scripts (DT_StoryLines); sub quests use DT_QuestDialogue. */
@@ -33,7 +35,7 @@ struct ARPIEL_API FAPQuestObjective
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	EAPQuestObjectiveType Type = EAPQuestObjectiveType::Kill;
 
-	/** Enemy id / item row name / NPC id depending on Type. */
+	/** Kill: EnemyId (or actor tag) / Talk: NpcId / ClearDungeon: DungeonId. Not used by Collect (use ItemRow). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FName TargetId;
 
@@ -43,6 +45,13 @@ struct ARPIEL_API FAPQuestObjective
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "1"))
 	int32 Count = 1;
+
+	/**
+	 * ClearDungeon only: lowest difficulty that counts, as an index into the dungeon's Difficulties
+	 * (0 = first, e.g. 보통 → any difficulty; 1 = second, e.g. 어려움 or higher). Dungeons with one difficulty use 0.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "0", EditCondition = "Type == EAPQuestObjectiveType::ClearDungeon", EditConditionHides))
+	int32 MinDifficulty = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FText Description;
